@@ -3,9 +3,11 @@ name: Build TMXManager Beta & Firefox Extension
 on:
   push:
     branches: [ main, master ]
-    tags: [ 'v*' ]
+    tags: [ '*' ]
   pull_request:
     branches: [ main, master ]
+  release:
+    types: [ published ]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +15,7 @@ permissions:
 
 jobs:
   build-extension-and-android:
-    name: Test & Build Android APK + Firefox Extension
+    name: Build Android APK & Firefox Extension
     runs-on: ubuntu-latest
 
     steps:
@@ -53,10 +55,8 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Accept Android SDK licenses
-        run: |
-          mkdir -p "${ANDROID_HOME}/licenses"
-          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+      - name: Set up Android SDK & accept licenses
+        uses: android-actions/setup-android@v3
 
       - name: Materialize debug keystore for CI signing
         run: |
@@ -73,11 +73,11 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Run Android Unit & Robolectric Tests
-        run: gradle :app:testDebugUnitTest --no-daemon
-
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon
+
+      - name: Run Android Unit & Robolectric Tests
+        run: gradle :app:testDebugUnitTest --no-daemon
 
       - name: Build Signed Release APK & AAB (when release keystore secrets are set)
         env:
@@ -90,33 +90,45 @@ jobs:
             export KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks"
             gradle :app:assembleRelease :app:bundleRelease --no-daemon
           else
-            echo "Release keystore secrets not configured; skipping release APK/AAB."
+            echo "Release keystore secrets not configured; debug APK will still be published."
           fi
 
-      - name: Upload Debug APK Artifact
+      - name: Stage release files into dist/
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/TMXManager-Beta-debug.apk
+          if ls app/build/outputs/apk/release/*.apk >/dev/null 2>&1; then
+            cp app/build/outputs/apk/release/*.apk dist/TMXManager-Beta-release.apk
+          fi
+          if ls app/build/outputs/bundle/release/*.aab >/dev/null 2>&1; then
+            cp app/build/outputs/bundle/release/*.aab dist/TMXManager-Beta-release.aab
+          fi
+          cp app/src/main/assets/tmx-tiktok-hq-bridge.xpi dist/tmx-tiktok-hq-bridge.xpi
+          cp app/src/main/assets/tmx-tiktok-hq-bridge.zip dist/tmx-tiktok-hq-bridge.zip
+          ls -lh dist/
+
+      - name: Upload Build Artifacts (Workflow Run)
         uses: actions/upload-artifact@v4
         with:
-          name: tmxmanager-beta-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: tmxmanager-beta-outputs
+          path: dist/*
           if-no-files-found: error
 
-      - name: Upload Release APK & AAB Artifacts (if built)
-        uses: actions/upload-artifact@v4
+      - name: Attach APK & Extension to Triggered Tag / GitHub Release
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
         with:
-          name: tmxmanager-beta-release-artifacts
-          path: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/bundle/release/*.aab
-          if-no-files-found: ignore
+          files: dist/*
+          generate_release_notes: true
 
-      - name: Upload Firefox Extension Artifacts (.xpi / .zip)
-        uses: actions/upload-artifact@v4
+      - name: Publish Rolling Beta APK Release on main/master push
+        if: github.event_name != 'pull_request' && github.event_name != 'release' && !startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
         with:
-          name: tmx-tiktok-hq-bridge-firefox-extension
-          path: |
-            app/src/main/assets/tmx-tiktok-hq-bridge.xpi
-            app/src/main/assets/tmx-tiktok-hq-bridge.zip
-          if-no-files-found: error
+          tag_name: latest-beta
+          name: TMXManager Beta (Latest Build)
+          prerelease: true
+          files: dist/*
 
       - name: Upload Android Test Reports on Failure
         if: failure()
@@ -124,15 +136,3 @@ jobs:
         with:
           name: android-test-reports
           path: app/build/reports/tests/
-
-      - name: Create GitHub Release on version tags (v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/bundle/release/*.aab
-            app/src/main/assets/tmx-tiktok-hq-bridge.xpi
-            app/src/main/assets/tmx-tiktok-hq-bridge.zip
-          generate_release_notes: true
