@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   DEFAULT_SETTINGS,
   buildDiagnostics,
@@ -209,4 +210,15 @@ test('buildDiagnostics flags high FPS honestly without claiming server transcodi
   const diags = buildDiagnostics({ fileSizeBytes: 50_000_000, videoCodec: 'H.265 / HEVC', fps: 120, hdrMetadata: 'HDR10' }, DEFAULT_SETTINGS);
   assert.ok(diags.some((d) => d.code === 'HIGH_FPS_NOTICE'));
   assert.ok(diags.some((d) => d.code === 'IMMUTABLE_SOURCE_LOCKED'));
+});
+
+test('manifest.json declares gecko data_collection_permissions and compliant minimum versions', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const gecko = manifest.browser_specific_settings?.gecko;
+  const geckoAndroid = manifest.browser_specific_settings?.gecko_android;
+
+  assert.ok(gecko?.id, 'Expected gecko.id');
+  assert.deepEqual(gecko?.data_collection_permissions?.required, ['none']);
+  assert.ok(parseFloat(gecko?.strict_min_version) >= 140.0);
+  assert.ok(parseFloat(geckoAndroid?.strict_min_version) >= 142.0);
 });
