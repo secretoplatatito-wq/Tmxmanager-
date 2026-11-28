@@ -1,0 +1,6 @@
+{
+  "name": "TMXManager Beta",
+  "description": "Local Android HDR10 and Dolby Vision media transcoding engine, hardware telemetry monitor, terminal shell, and TMX TikTok HQ Bridge Firefox extension builder.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

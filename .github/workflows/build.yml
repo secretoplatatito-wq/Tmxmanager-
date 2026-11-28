@@ -1,0 +1,138 @@
+name: Build TMXManager Beta & Firefox Extension
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-extension-and-android:
+    name: Test & Build Android APK + Firefox Extension
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run Firefox Extension unit & integrity tests
+        run: node --test firefox-extension/tests/extension.test.mjs
+
+      - name: Package TMX TikTok HQ Bridge (.xpi and .zip)
+        run: |
+          python3 - <<'PY'
+          import os, zipfile
+          ext_dir = "firefox-extension"
+          assets_dir = "app/src/main/assets"
+          os.makedirs(assets_dir, exist_ok=True)
+          for out_name in ("tmx-tiktok-hq-bridge.xpi", "tmx-tiktok-hq-bridge.zip"):
+              out_path = os.path.join(assets_dir, out_name)
+              with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                  for root, _, files in os.walk(ext_dir):
+                      if "tests" in root.split(os.sep):
+                          continue
+                      for f in sorted(files):
+                          full = os.path.join(root, f)
+                          rel = os.path.relpath(full, ext_dir)
+                          zf.write(full, rel)
+          PY
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          mkdir -p "${ANDROID_HOME}/licenses"
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Materialize debug keystore for CI signing
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Run Android Unit & Robolectric Tests
+        run: gradle :app:testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Build Signed Release APK & AAB (when release keystore secrets are set)
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "${UPLOAD_KEYSTORE_BASE64}" ] && [ -n "${STORE_PASSWORD}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            echo "${UPLOAD_KEYSTORE_BASE64}" | base64 -d > "${GITHUB_WORKSPACE}/my-upload-key.jks"
+            export KEYSTORE_PATH="${GITHUB_WORKSPACE}/my-upload-key.jks"
+            gradle :app:assembleRelease :app:bundleRelease --no-daemon
+          else
+            echo "Release keystore secrets not configured; skipping release APK/AAB."
+          fi
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmxmanager-beta-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Release APK & AAB Artifacts (if built)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmxmanager-beta-release-artifacts
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+          if-no-files-found: ignore
+
+      - name: Upload Firefox Extension Artifacts (.xpi / .zip)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmx-tiktok-hq-bridge-firefox-extension
+          path: |
+            app/src/main/assets/tmx-tiktok-hq-bridge.xpi
+            app/src/main/assets/tmx-tiktok-hq-bridge.zip
+          if-no-files-found: error
+
+      - name: Upload Android Test Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: app/build/reports/tests/
+
+      - name: Create GitHub Release on version tags (v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+            app/src/main/assets/tmx-tiktok-hq-bridge.xpi
+            app/src/main/assets/tmx-tiktok-hq-bridge.zip
+          generate_release_notes: true

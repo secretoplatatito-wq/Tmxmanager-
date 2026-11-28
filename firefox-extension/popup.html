@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TMX TikTok HQ Bridge</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body data-theme="obsidian-violet">
+  <div class="ambient-glow" id="ambientGlow"></div>
+  <div class="app-shell">
+    <header class="glass-header">
+      <div class="brand-row">
+        <div class="brand-badge">TMX</div>
+        <div>
+          <h1>TMX TikTok HQ Bridge</h1>
+          <p class="subtitle">TMXManager Beta Companion • Immutable Upload Prep</p>
+        </div>
+        <span class="status-pill" id="connectionPill">READY</span>
+      </div>
+      <nav class="tab-bar" role="tablist">
+        <button class="tab-btn active" data-tab="dashboard" role="tab" aria-selected="true">Dashboard</button>
+        <button class="tab-btn" data-tab="inspector" role="tab">Inspector</button>
+        <button class="tab-btn" data-tab="upload" role="tab">Upload</button>
+        <button class="tab-btn" data-tab="settings" role="tab">Settings</button>
+      </nav>
+    </header>
+
+    <main class="tab-content">
+      <!-- DASHBOARD -->
+      <section class="panel active" id="panel-dashboard">
+        <div class="glass-card">
+          <h2>Bridge Telemetry</h2>
+          <div class="kv-grid">
+            <div class="kv-item"><span>Bridge Status</span><strong id="dashBridgeStatus">Connected</strong></div>
+            <div class="kv-item"><span>TikTok Page</span><strong id="dashTikTokPage">Scanning tab...</strong></div>
+            <div class="kv-item"><span>Selected File</span><strong id="dashSelectedFile">None</strong></div>
+            <div class="kv-item"><span>Prep Status</span><strong id="dashPrepStatus">Awaiting Media</strong></div>
+            <div class="kv-item"><span>Byte Integrity</span><strong id="dashIntegrity">Unverified</strong></div>
+            <div class="kv-item"><span>Server Note</span><strong>Transcoding cannot be disabled</strong></div>
+          </div>
+          <div class="action-row">
+            <button class="btn-primary" id="btnQuickPick">Select Original Video</button>
+            <button class="btn-secondary" id="btnInspectPublished">Inspect Page Video</button>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <h2>4-Stage Quality Comparison (A → D)</h2>
+          <div class="table-wrap">
+            <table class="compare-table" id="comparisonTable">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th>A. Original</th>
+                  <th>B. Prepared</th>
+                  <th>C. Sent</th>
+                  <th>D. Published</th>
+                </tr>
+              </thead>
+              <tbody id="comparisonBody">
+                <tr><td colspan="5" class="muted">Select a video file to populate Stage A–C measurements.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- QUALITY INSPECTOR -->
+      <section class="panel" id="panel-inspector">
+        <div class="glass-card">
+          <h2>Binary Header &amp; Metadata Inspector</h2>
+          <p class="hint">Reads ISOBMFF/EBML headers directly in local memory without modifying or re-encoding the file.</p>
+          <div class="kv-grid" id="inspectorGrid">
+            <div class="kv-item"><span>File Size</span><strong id="inspSize">—</strong></div>
+            <div class="kv-item"><span>Container</span><strong id="inspContainer">—</strong></div>
+            <div class="kv-item"><span>Resolution</span><strong id="inspResolution">—</strong></div>
+            <div class="kv-item"><span>Frame Rate</span><strong id="inspFps">—</strong></div>
+            <div class="kv-item"><span>Video Codec</span><strong id="inspVideoCodec">—</strong></div>
+            <div class="kv-item"><span>Audio Codec</span><strong id="inspAudioCodec">—</strong></div>
+            <div class="kv-item"><span>Video Bitrate</span><strong id="inspVideoBitrate">—</strong></div>
+            <div class="kv-item"><span>Audio Bitrate</span><strong id="inspAudioBitrate">—</strong></div>
+            <div class="kv-item"><span>Color Space</span><strong id="inspColorSpace">—</strong></div>
+            <div class="kv-item"><span>HDR Metadata</span><strong id="inspHdr">—</strong></div>
+          </div>
+          <div class="hash-box">
+            <span>Immutable SHA-256 Digest</span>
+            <code id="inspSha256">Not computed yet</code>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <h2>Compatibility Diagnostics</h2>
+          <ul class="diag-list" id="diagnosticsList">
+            <li class="diag-info">Select an original video to evaluate codec, FPS, HDR, and file-size diagnostics.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- UPLOAD MANAGER -->
+      <section class="panel" id="panel-upload">
+        <div class="glass-card">
+          <h2>Immutable Upload Preparation</h2>
+          <input type="file" id="videoFileInput" accept="video/*,.mp4,.mov,.mkv,.webm" hidden />
+          <div class="drop-zone" id="dropZone">
+            <div class="pulse-ring"></div>
+            <strong id="uploadFileName">Tap to choose original video file</strong>
+            <span id="uploadFileMeta">Original bytes locked • Zero local recompression</span>
+          </div>
+
+          <label class="field-label" for="uploadEndpointInput">
+            Optional TikTok Content Posting API Upload URL (HTTPS)
+          </label>
+          <input
+            type="url"
+            id="uploadEndpointInput"
+            class="glass-input"
+            placeholder="https://open-upload.tiktokapis.com/... (optional)"
+          />
+
+          <div class="progress-wrap">
+            <div class="progress-bar"><div class="progress-fill" id="uploadProgressFill"></div></div>
+            <div class="progress-stats">
+              <span id="uploadPct">0%</span>
+              <span id="uploadSpeed">0.00 MB/s</span>
+              <span id="uploadBytes">0 B / 0 B</span>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button class="btn-primary" id="btnVerifyChunkPlan">Verify Chunk Plan</button>
+            <button class="btn-secondary" id="btnStartChunkUpload">Run Chunked Transfer</button>
+            <button class="btn-danger" id="btnCancelUpload" disabled>Cancel</button>
+          </div>
+          <p class="status-log" id="uploadStatusLog">Ready. Original file remains read-only in local browser memory.</p>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="panel" id="panel-settings">
+        <div class="glass-card">
+          <h2>Preservation &amp; Bridge Settings</h2>
+          <label class="toggle-row">
+            <span>Automatic quality inspection</span>
+            <input type="checkbox" id="setAutoInspect" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Preserve original upload bytes (immutable lock)</span>
+            <input type="checkbox" id="setPreserveBytes" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Disable unnecessary local recompression</span>
+            <input type="checkbox" id="setDisableRecompress" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Warn before converting unsupported media</span>
+            <input type="checkbox" id="setWarnConversion" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Enable detailed diagnostics</span>
+            <input type="checkbox" id="setDetailedDiag" checked />
+          </label>
+          <div class="theme-row">
+            <span>Liquid Glass Theme</span>
+            <select id="setThemeAccent" class="glass-input">
+              <option value="obsidian-violet">Obsidian Violet</option>
+              <option value="midnight-plum">Midnight Plum</option>
+              <option value="neon-amethyst">Neon Amethyst</option>
+            </select>
+          </div>
+          <div class="action-row">
+            <button class="btn-secondary" id="btnExportReport">Export Diagnostic JSON</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
