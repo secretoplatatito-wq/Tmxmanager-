@@ -4,15 +4,20 @@ const SESSION_KEY = 'tmx_bridge_session';
 
 async function getSessionState() {
   const stored = await api.storage.local.get(SESSION_KEY);
-  return stored[SESSION_KEY] || {
-    connected: true,
-    activeTabUrl: null,
-    isTikTokPage: false,
-    lastInspection: null,
-    lastIntegrity: null,
-    uploadStatus: 'idle',
-    diagnosticsCount: 0
-  };
+  return (
+    stored[SESSION_KEY] || {
+      connected: true,
+      activeTabUrl: null,
+      isTikTokPage: false,
+      isDesktopMode: true,
+      hasFileInput: false,
+      lastInspection: null,
+      lastIntegrity: null,
+      pageFileVerification: null,
+      uploadStatus: 'idle',
+      diagnosticsCount: 0
+    }
+  );
 }
 
 async function updateSessionState(patch) {
@@ -32,6 +37,8 @@ api.runtime.onMessage.addListener((message, sender) => {
   if (message.type === 'TMX_TIKTOK_PAGE_DETECTED') {
     return updateSessionState({
       isTikTokPage: Boolean(message.isTikTokPage),
+      isUploadRoute: Boolean(message.isUploadRoute),
+      isDesktopMode: Boolean(message.isDesktopMode),
       activeTabUrl: message.url || sender?.tab?.url || null,
       uploadInputDetected: Boolean(message.hasFileInput)
     });
@@ -48,6 +55,9 @@ api.runtime.onMessage.addListener((message, sender) => {
   if (message.type === 'TMX_FILE_INPUT_CHANGED') {
     return updateSessionState({
       transferredFileInfo: message.fileInfo || null,
+      lastInspection: message.metadata || undefined,
+      lastIntegrity: message.integrity || undefined,
+      pageFileVerification: message.verification || null,
       uploadStatus: message.status || 'attached'
     });
   }

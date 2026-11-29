@@ -30,8 +30,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
-import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 class LocalTranscodeEngine(
@@ -39,12 +39,25 @@ class LocalTranscodeEngine(
     private val capabilityDetector: DeviceCapabilityDetector
 ) {
 
+    private data class EncoderAttempt(
+        val encoderInfo: CodecCapabilityInfo,
+        val mimeType: String,
+        val width: Int,
+        val height: Int,
+        val fps: Int,
+        val bitrateBps: Long,
+        val forceHdr10Profile: Boolean,
+        val hdrMode: HdrMode,
+        val fallbackNote: String? = null
+    )
+
     suspend fun transcode(
         source: MediaInspectionResult,
         config: TranscodeConfig,
         hardwareProfile: DeviceHardwareProfile,
         executionMode: ExecutionMode,
         thermalGuardEnabled: Boolean,
+        preferRemuxCopy: Boolean = false,
         onProgress: (TranscodeJobState.Processing) -> Unit
     ): TranscodeReport = withContext(Dispatchers.Default) {
         val validation = capabilityDetector.validateConfig(config, hardwareProfile, executionMode)
@@ -57,10 +70,30 @@ class LocalTranscodeEngine(
         val ext = if (config.container.muxerNativeSupported) config.container.extension else "mp4"
         val outFile = File(outDir, "TMX_${baseName}_${System.currentTimeMillis()}.$ext")
 
-        val notes = mutableListOf<String>()
-        notes.addAll(validation.warnings)
+        val baseNotes = mutableListOf<String>()
+        baseNotes.addAll(validation.warnings)
         if (!config.container.muxerNativeSupported) {
-            notes += "Container switched to MP4 for native MediaMuxer compatibility; use FFmpeg CLI in Services for ${config.container.label}."
+            baseNotes += "Container switched to MP4 for native MediaMuxer compatibility; use FFmpeg CLI in Services for ${config.container.label}."
+        }
+
+        val startTimeMs = System.currentTimeMillis()
+        if (preferRemuxCopy && source.kind == MediaInputKind.VIDEO) {
+            val planned = CompatibilityAndHdrAnalyzer.buildPlannedChangeSummary(
+                source = source,
+                config = config,
+                hardware = hardwareProfile,
+                preferStreamCopyIfCompatible = true
+            )
+            if (planned.isLosslessVideo) {
+                return@withContext remuxStreamCopy(
+                    source = source,
+                    outFile = outFile,
+                    config = config,
+                    notes = baseNotes,
+                    startTimeMs = startTimeMs,
+                    onProgress = onProgress
+                )
+            }
         }
 
         val (targetW, targetH) = resolveDimensions(source, config)
@@ -69,87 +102,248 @@ class LocalTranscodeEngine(
 
         if (thermalGuardEnabled && hardwareProfile.thermalStatusCode >= 3) {
             targetBitrateBps = (targetBitrateBps * 0.6).toLong().coerceAtLeast(4_000_000L)
-            notes += "Thermal guard reduced bitrate due to ${hardwareProfile.thermalStatusLabel} device temperature."
+            baseNotes += "Thermal guard reduced bitrate due to ${hardwareProfile.thermalStatusLabel} device temperature."
         }
 
-        val selectedEncoder = selectEncoder(config.codec, hardwareProfile, executionMode)
-            ?: error("No compatible encoder available for ${config.codec.displayName}.")
+        val attempts = buildAttemptPlans(
+            config = config,
+            profile = hardwareProfile,
+            executionMode = executionMode,
+            targetW = targetW,
+            targetH = targetH,
+            targetFps = targetFps,
+            targetBitrateBps = targetBitrateBps
+        )
+        require(attempts.isNotEmpty()) {
+            "No compatible encoder available for ${config.codec.displayName}."
+        }
 
-        val startTimeMs = System.currentTimeMillis()
-        try {
-            val report = if (source.kind == MediaInputKind.IMAGE) {
-                encodeImageToVideo(
-                    sourceUri = source.uri,
-                    outFile = outFile,
-                    width = targetW,
-                    height = targetH,
-                    fps = targetFps,
-                    bitrateBps = targetBitrateBps,
-                    durationSec = config.imageDurationSeconds.coerceIn(1, 60),
-                    config = config,
-                    encoderInfo = selectedEncoder,
-                    notes = notes,
-                    startTimeMs = startTimeMs,
-                    onProgress = onProgress
-                )
-            } else {
-                encodeVideoToVideo(
-                    source = source,
-                    outFile = outFile,
-                    width = targetW,
-                    height = targetH,
-                    fps = targetFps,
-                    bitrateBps = targetBitrateBps,
-                    config = config,
-                    encoderInfo = selectedEncoder,
-                    notes = notes,
-                    startTimeMs = startTimeMs,
-                    onProgress = onProgress
+        var lastError: Throwable? = null
+
+        for ((index, attempt) in attempts.withIndex()) {
+            coroutineContext.ensureActive()
+            if (outFile.exists()) outFile.delete()
+
+            val attemptNotes = baseNotes.toMutableList()
+            attempt.fallbackNote?.let { attemptNotes += it }
+
+            try {
+                return@withContext if (source.kind == MediaInputKind.IMAGE) {
+                    encodeImageToVideo(
+                        sourceUri = source.uri,
+                        outFile = outFile,
+                        attempt = attempt,
+                        durationSec = config.imageDurationSeconds.coerceIn(1, 60),
+                        config = config,
+                        notes = attemptNotes,
+                        startTimeMs = startTimeMs,
+                        onProgress = onProgress
+                    )
+                } else {
+                    encodeVideoToVideo(
+                        source = source,
+                        outFile = outFile,
+                        attempt = attempt,
+                        config = config,
+                        notes = attemptNotes,
+                        startTimeMs = startTimeMs,
+                        onProgress = onProgress
+                    )
+                }
+            } catch (ce: CancellationException) {
+                outFile.delete()
+                throw ce
+            } catch (t: Throwable) {
+                outFile.delete()
+                lastError = t
+                val hasNext = index < attempts.lastIndex
+                if (!hasNext) throw t
+            }
+        }
+
+        throw (lastError ?: IllegalStateException("Local transcode failed without an output file."))
+    }
+
+    private fun buildAttemptPlans(
+        config: TranscodeConfig,
+        profile: DeviceHardwareProfile,
+        executionMode: ExecutionMode,
+        targetW: Int,
+        targetH: Int,
+        targetFps: Int,
+        targetBitrateBps: Long
+    ): List<EncoderAttempt> {
+        val allCodecs = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+        val plans = mutableListOf<EncoderAttempt>()
+
+        val primaryEncoder = selectEncoder(config.codec, profile, executionMode)
+        if (primaryEncoder != null) {
+            val (w1, h1, fps1, br1) = clampParamsToCodec(
+                allCodecs, primaryEncoder.name, config.codec.mimeType, targetW, targetH, targetFps, targetBitrateBps
+            )
+            val wantsHdr10Profile = (config.hdrMode == HdrMode.HDR10 || config.hdrMode == HdrMode.DOLBY_VISION_COMPAT) &&
+                primaryEncoder.supports10BitHdr &&
+                config.codec == VideoCodecType.HEVC
+
+            plans += EncoderAttempt(
+                encoderInfo = primaryEncoder,
+                mimeType = config.codec.mimeType,
+                width = w1,
+                height = h1,
+                fps = fps1,
+                bitrateBps = br1,
+                forceHdr10Profile = wantsHdr10Profile,
+                hdrMode = config.hdrMode
+            )
+
+            // Tier 2: Same encoder without forcing 10-bit HDR profile (8-bit surface compatibility + metadata)
+            if (wantsHdr10Profile || fps1 > 60 || br1 > 50_000_000L) {
+                plans += EncoderAttempt(
+                    encoderInfo = primaryEncoder,
+                    mimeType = config.codec.mimeType,
+                    width = w1,
+                    height = h1,
+                    fps = fps1.coerceAtMost(60),
+                    bitrateBps = br1.coerceAtMost(50_000_000L),
+                    forceHdr10Profile = false,
+                    hdrMode = config.hdrMode,
+                    fallbackNote = "Encoder rejected high-profile HDR/120fps surface constraints; adapted to surface-compatible ${fps1.coerceAtMost(60)} FPS / ${(br1.coerceAtMost(50_000_000L) / 1e6).toInt()} Mbps."
                 )
             }
-            report
-        } catch (ce: CancellationException) {
-            outFile.delete()
-            throw ce
-        } catch (t: Throwable) {
-            outFile.delete()
-            throw t
         }
+
+        // Tier 3: Software encoder matching requested codec (or H.264 baseline fallback)
+        val swSameCodec = profile.codecs.firstOrNull {
+            it.isEncoder && it.mimeType == config.codec.mimeType && !it.isHardwareAccelerated
+        }
+        if (swSameCodec != null && swSameCodec.name != primaryEncoder?.name) {
+            val (wSw, hSw, fpsSw, brSw) = clampParamsToCodec(
+                allCodecs, swSameCodec.name, swSameCodec.mimeType, targetW, targetH, targetFps.coerceAtMost(60), targetBitrateBps.coerceAtMost(40_000_000L)
+            )
+            plans += EncoderAttempt(
+                encoderInfo = swSameCodec,
+                mimeType = swSameCodec.mimeType,
+                width = wSw,
+                height = hSw,
+                fps = fpsSw,
+                bitrateBps = brSw,
+                forceHdr10Profile = false,
+                hdrMode = config.hdrMode,
+                fallbackNote = "Switched to software encoder (${swSameCodec.name}) after hardware encoder rejected stream configuration."
+            )
+        }
+
+        val swAvc = profile.codecs.firstOrNull {
+            it.isEncoder && it.mimeType == MediaFormat.MIMETYPE_VIDEO_AVC && !it.isHardwareAccelerated
+        } ?: profile.codecs.firstOrNull {
+            it.isEncoder && it.mimeType == MediaFormat.MIMETYPE_VIDEO_AVC
+        }
+        if (swAvc != null && plans.none { it.encoderInfo.name == swAvc.name && !it.forceHdr10Profile }) {
+            val (wAvc, hAvc, fpsAvc, brAvc) = clampParamsToCodec(
+                allCodecs, swAvc.name, MediaFormat.MIMETYPE_VIDEO_AVC, targetW, targetH, targetFps.coerceAtMost(60), targetBitrateBps.coerceAtMost(35_000_000L)
+            )
+            plans += EncoderAttempt(
+                encoderInfo = swAvc,
+                mimeType = MediaFormat.MIMETYPE_VIDEO_AVC,
+                width = wAvc,
+                height = hAvc,
+                fps = fpsAvc,
+                bitrateBps = brAvc,
+                forceHdr10Profile = false,
+                hdrMode = HdrMode.SDR,
+                fallbackNote = "Fallback to H.264/AVC (${swAvc.name}) at ${wAvc}x${hAvc} @ $fpsAvc FPS for universal compatibility."
+            )
+        }
+
+        return plans
+    }
+
+    private data class ClampedParams(
+        val width: Int,
+        val height: Int,
+        val fps: Int,
+        val bitrateBps: Long
+    )
+
+    private fun clampParamsToCodec(
+        allCodecs: Array<MediaCodecInfo>,
+        codecName: String,
+        mimeType: String,
+        reqWidth: Int,
+        reqHeight: Int,
+        reqFps: Int,
+        reqBitrateBps: Long
+    ): ClampedParams {
+        val info = allCodecs.firstOrNull { it.name == codecName } ?: return ClampedParams(reqWidth, reqHeight, reqFps, reqBitrateBps)
+        val caps = runCatching { info.getCapabilitiesForType(mimeType) }.getOrNull() ?: return ClampedParams(reqWidth, reqHeight, reqFps, reqBitrateBps)
+        val vCaps = caps.videoCapabilities ?: return ClampedParams(reqWidth, reqHeight, reqFps, reqBitrateBps)
+
+        var w = reqWidth
+        var h = reqHeight
+
+        if (!vCaps.isSizeSupported(w, h)) {
+            val maxW = vCaps.supportedWidths.upper
+            val maxH = vCaps.supportedHeights.upper
+            val scale = min(
+                maxW.toDouble() / w.toDouble(),
+                maxH.toDouble() / h.toDouble()
+            ).coerceAtMost(1.0)
+            val wAlign = vCaps.widthAlignment.coerceAtLeast(2)
+            val hAlign = vCaps.heightAlignment.coerceAtLeast(2)
+            w = (((w * scale).roundToInt()) / wAlign).coerceAtLeast(1) * wAlign
+            h = (((h * scale).roundToInt()) / hAlign).coerceAtLeast(1) * hAlign
+        }
+
+        val maxSupportedFps = runCatching {
+            vCaps.getSupportedFrameRatesFor(w, h)?.upper?.toInt()
+        }.getOrNull() ?: vCaps.supportedFrameRates.upper.toInt()
+        val fps = reqFps.coerceIn(1, maxSupportedFps.coerceAtLeast(1))
+
+        val maxBr = vCaps.bitrateRange.upper.toLong()
+        val minBr = vCaps.bitrateRange.lower.toLong()
+        val br = reqBitrateBps.coerceIn(minBr.coerceAtLeast(250_000L), maxBr.coerceAtLeast(250_000L))
+
+        return ClampedParams(w, h, fps, br)
     }
 
     private suspend fun encodeImageToVideo(
         sourceUri: Uri,
         outFile: File,
-        width: Int,
-        height: Int,
-        fps: Int,
-        bitrateBps: Long,
+        attempt: EncoderAttempt,
         durationSec: Int,
         config: TranscodeConfig,
-        encoderInfo: CodecCapabilityInfo,
         notes: MutableList<String>,
         startTimeMs: Long,
         onProgress: (TranscodeJobState.Processing) -> Unit
     ): TranscodeReport {
+        val width = attempt.width
+        val height = attempt.height
+        val fps = attempt.fps
+        val encoderInfo = attempt.encoderInfo
+
         val rawBitmap = decodeBitmap(sourceUri)
         val scaledBitmap = Bitmap.createScaledBitmap(rawBitmap, width, height, true)
         if (scaledBitmap !== rawBitmap) rawBitmap.recycle()
 
-        val format = createVideoFormat(config.codec.mimeType, width, height, fps, bitrateBps, config, encoderInfo)
-        val encoder = MediaCodec.createByCodecName(encoderInfo.name)
+        val format = createVideoFormat(attempt, config)
+        var encoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var egl: EglTranscodeSurface? = null
+        var encoderStarted = false
+        var muxerStarted = false
 
         try {
+            encoder = MediaCodec.createByCodecName(encoderInfo.name)
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val inputSurface = encoder.createInputSurface()
             encoder.start()
+            encoderStarted = true
 
             egl = EglTranscodeSurface(inputSurface)
             egl.uploadBitmap(scaledBitmap)
             scaledBitmap.recycle()
 
-            val muxerFormat = if (config.container.extension == "webm" && config.codec == VideoCodecType.AV1) {
+            val muxerFormat = if (config.container.extension == "webm" && attempt.mimeType == MediaFormat.MIMETYPE_VIDEO_AV1) {
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
             } else {
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
@@ -159,7 +353,6 @@ class LocalTranscodeEngine(
             val totalFrames = (fps * durationSec).coerceAtLeast(1)
             val bufferInfo = MediaCodec.BufferInfo()
             var trackIndex = -1
-            var muxerStarted = false
             var encodedBytes = 0L
 
             for (frameIdx in 0 until totalFrames) {
@@ -171,7 +364,7 @@ class LocalTranscodeEngine(
                 } else {
                     1.0f
                 }
-                val gain = when (config.hdrMode) {
+                val gain = when (attempt.hdrMode) {
                     HdrMode.HDR10, HdrMode.DOLBY_VISION_COMPAT -> config.superbrightGain
                     HdrMode.HLG -> 1.12f
                     HdrMode.SDR -> 1.0f
@@ -231,16 +424,16 @@ class LocalTranscodeEngine(
                 height = height,
                 fps = fps,
                 config = config,
-                encoderInfo = encoderInfo,
+                attempt = attempt,
                 durationMs = durationSec * 1000L,
                 elapsedMs = System.currentTimeMillis() - startTimeMs,
                 notes = notes
             )
         } finally {
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
+            if (encoderStarted) runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
             runCatching { egl?.release() }
-            runCatching { muxer?.stop() }
+            if (muxerStarted) runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
         }
     }
@@ -248,16 +441,17 @@ class LocalTranscodeEngine(
     private suspend fun encodeVideoToVideo(
         source: MediaInspectionResult,
         outFile: File,
-        width: Int,
-        height: Int,
-        fps: Int,
-        bitrateBps: Long,
+        attempt: EncoderAttempt,
         config: TranscodeConfig,
-        encoderInfo: CodecCapabilityInfo,
         notes: MutableList<String>,
         startTimeMs: Long,
         onProgress: (TranscodeJobState.Processing) -> Unit
     ): TranscodeReport {
+        val width = attempt.width
+        val height = attempt.height
+        val fps = attempt.fps
+        val encoderInfo = attempt.encoderInfo
+
         val extractor = MediaExtractor()
         extractor.setDataSource(context, source.uri, null)
 
@@ -272,7 +466,7 @@ class LocalTranscodeEngine(
             if (videoTrackIdx < 0 && mime.startsWith("video/")) {
                 videoTrackIdx = i
                 videoFormat = fmt
-            } else if (audioTrackIdx < 0 && mime.startsWith("audio/")) {
+            } else if (audioTrackIdx < 0 && isMp4MuxableAudio(mime)) {
                 audioTrackIdx = i
                 audioFormat = fmt
             }
@@ -280,17 +474,23 @@ class LocalTranscodeEngine(
 
         require(videoTrackIdx >= 0 && videoFormat != null) { "Source contains no decodable video track." }
 
-        val encFormat = createVideoFormat(config.codec.mimeType, width, height, fps, bitrateBps, config, encoderInfo)
-        val encoder = MediaCodec.createByCodecName(encoderInfo.name)
+        val encFormat = createVideoFormat(attempt, config)
         val decoderMime = videoFormat.getString(MediaFormat.KEY_MIME)!!
-        val decoder = MediaCodec.createDecoderByType(decoderMime)
+
+        var encoder: MediaCodec? = null
+        var decoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var egl: EglTranscodeSurface? = null
+        var encoderStarted = false
+        var decoderStarted = false
+        var muxerStarted = false
 
         try {
+            encoder = MediaCodec.createByCodecName(encoderInfo.name)
             encoder.configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val encInputSurface = encoder.createInputSurface()
             encoder.start()
+            encoderStarted = true
 
             egl = EglTranscodeSurface(encInputSurface)
             val frameLock = Object()
@@ -302,8 +502,10 @@ class LocalTranscodeEngine(
                 }
             }
 
+            decoder = MediaCodec.createDecoderByType(decoderMime)
             decoder.configure(videoFormat, decSurface, null, 0)
             decoder.start()
+            decoderStarted = true
 
             muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
@@ -315,15 +517,13 @@ class LocalTranscodeEngine(
             val encInfo = MediaCodec.BufferInfo()
             var encVideoTrack = -1
             var encAudioTrack = -1
-            var muxerStarted = false
             var inputDone = false
             var decodeDone = false
             var frameCount = 0
             var bytesWritten = 0L
 
-            // Pre-add audio track if present so muxer starts once video track format is ready
             val pendingAudioFormat = audioFormat
-            val gain = if (config.hdrMode == HdrMode.HDR10 || config.hdrMode == HdrMode.DOLBY_VISION_COMPAT) {
+            val gain = if (attempt.hdrMode == HdrMode.HDR10 || attempt.hdrMode == HdrMode.DOLBY_VISION_COMPAT) {
                 config.superbrightGain
             } else {
                 1.0f
@@ -413,8 +613,11 @@ class LocalTranscodeEngine(
                 }
             }
 
-            // Copy audio track passthrough if muxer started and audio track exists
-            if (muxerStarted && audioTrackIdx >= 0 && encAudioTrack >= 0) {
+            if (!muxerStarted) {
+                error("Encoder produced no muxed frames.")
+            }
+
+            if (audioTrackIdx >= 0 && encAudioTrack >= 0) {
                 extractor.unselectTrack(videoTrackIdx)
                 extractor.selectTrack(audioTrackIdx)
                 extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
@@ -432,7 +635,7 @@ class LocalTranscodeEngine(
                     extractor.advance()
                 }
             } else if (audioTrackIdx >= 0 && encAudioTrack < 0) {
-                notes += "Source audio format could not be muxed directly into MP4; video track completed."
+                notes += "Source audio track skipped during MP4 muxing; video master completed."
             }
 
             return finalizeReport(
@@ -441,21 +644,132 @@ class LocalTranscodeEngine(
                 height = height,
                 fps = fps,
                 config = config,
-                encoderInfo = encoderInfo,
+                attempt = attempt,
                 durationMs = durationMs,
                 elapsedMs = System.currentTimeMillis() - startTimeMs,
                 notes = notes
             )
         } finally {
-            runCatching { decoder.stop() }
-            runCatching { decoder.release() }
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
+            if (decoderStarted) runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            if (encoderStarted) runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
             runCatching { egl?.release() }
             runCatching { extractor.release() }
-            runCatching { muxer?.stop() }
+            if (muxerStarted) runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
         }
+    }
+
+    private suspend fun remuxStreamCopy(
+        source: MediaInspectionResult,
+        outFile: File,
+        config: TranscodeConfig,
+        notes: MutableList<String>,
+        startTimeMs: Long,
+        onProgress: (TranscodeJobState.Processing) -> Unit
+    ): TranscodeReport {
+        val extractor = MediaExtractor()
+        extractor.setDataSource(context, source.uri, null)
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+
+        try {
+            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val trackMap = mutableMapOf<Int, Int>()
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/") || isMp4MuxableAudio(mime)) {
+                    runCatching { muxer.addTrack(fmt) }.getOrNull()?.let { muxIdx ->
+                        trackMap[i] = muxIdx
+                        extractor.selectTrack(i)
+                    }
+                }
+            }
+            check(trackMap.isNotEmpty()) { "No MP4-compatible streams found for stream copy remux." }
+
+            muxer.start()
+            muxerStarted = true
+
+            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            val durationMs = (source.durationMs ?: 1000L).coerceAtLeast(1L)
+            var samples = 0
+            var bytesWritten = 0L
+
+            while (true) {
+                coroutineContext.ensureActive()
+                val trackIdx = extractor.sampleTrackIndex
+                if (trackIdx < 0) break
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+
+                val dstTrack = trackMap[trackIdx]
+                if (dstTrack != null) {
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = extractor.sampleTime
+                    info.flags = extractor.sampleFlags
+                    muxer.writeSampleData(dstTrack, buffer, info)
+                    bytesWritten += size
+                    samples++
+
+                    if (samples % 25 == 0) {
+                        val elapsed = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1L)
+                        val progress = (info.presentationTimeUs / (durationMs * 1000f)).coerceIn(0f, 0.97f)
+                        onProgress(
+                            TranscodeJobState.Processing(
+                                progress = progress,
+                                currentFrame = samples,
+                                totalEstimatedFrames = samples,
+                                currentFps = (samples * 1000f) / elapsed,
+                                currentMbps = (bytesWritten * 8.0) / (elapsed * 1000.0),
+                                stageLabel = "Stream Copy Remux (Lossless)",
+                                thermalLabel = capabilityDetector.readThermalStatus().first,
+                                elapsedMs = elapsed
+                            )
+                        )
+                    }
+                }
+                extractor.advance()
+            }
+
+            notes += "Stream Copy Remux: original video bitstream copied without recompression."
+            val size = outFile.length()
+            val shaResult = Sha256IntegrityEngine.hashFile(outFile)
+            val containerInfo = parseHeadOfFile(outFile)
+            return TranscodeReport(
+                outputFilePath = outFile.absolutePath,
+                outputDisplayName = outFile.name,
+                outputSizeBytes = size,
+                outputWidth = source.width,
+                outputHeight = source.height,
+                outputFps = source.fps?.toInt() ?: config.fps,
+                requestedBitrateMbps = config.bitrateMbps,
+                actualBitrateMbps = (size * 8.0) / (durationMs * 1000.0),
+                encoderUsed = "Stream Copy (MediaMuxer)",
+                hardwareAccelerated = true,
+                hdrPreservedOrApplied = source.hdrFormat ?: "Source Preserved",
+                durationMs = durationMs,
+                elapsedMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1L),
+                sha256Hex = shaResult.sha256Hex,
+                notes = notes,
+                isRemuxCopy = true,
+                selectionReason = "Source already matches container/codec compatibility; skipped re-encoding.",
+                outputContainerInfo = containerInfo
+            )
+        } finally {
+            runCatching { extractor.release() }
+            if (muxerStarted) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+        }
+    }
+
+    private fun isMp4MuxableAudio(mime: String): Boolean {
+        return mime == MediaFormat.MIMETYPE_AUDIO_AAC ||
+            mime == MediaFormat.MIMETYPE_AUDIO_AMR_NB ||
+            mime == MediaFormat.MIMETYPE_AUDIO_AMR_WB
     }
 
     private data class DrainResult(
@@ -569,29 +883,31 @@ class LocalTranscodeEngine(
         return DualDrainResult(vTrack, aTrack, started, bytes)
     }
 
-    private fun createVideoFormat(
-        mimeType: String,
-        width: Int,
-        height: Int,
-        fps: Int,
-        bitrateBps: Long,
-        config: TranscodeConfig,
-        encoderInfo: CodecCapabilityInfo
-    ): MediaFormat {
-        return MediaFormat.createVideoFormat(mimeType, width, height).apply {
+    private fun createVideoFormat(attempt: EncoderAttempt, config: TranscodeConfig): MediaFormat {
+        return MediaFormat.createVideoFormat(attempt.mimeType, attempt.width, attempt.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_BIT_RATE, attempt.bitrateBps.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            setInteger(MediaFormat.KEY_FRAME_RATE, attempt.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                when (config.hdrMode) {
+                when (attempt.hdrMode) {
                     HdrMode.HDR10, HdrMode.DOLBY_VISION_COMPAT -> {
                         setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
                         setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_ST2084)
                         setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-                        if (encoderInfo.supports10BitHdr && mimeType == MediaFormat.MIMETYPE_VIDEO_HEVC) {
-                            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10)
+                        if (attempt.forceHdr10Profile && attempt.mimeType == MediaFormat.MIMETYPE_VIDEO_HEVC) {
+                            val caps = runCatching {
+                                MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+                                    .firstOrNull { it.name == attempt.encoderInfo.name }
+                                    ?.getCapabilitiesForType(attempt.mimeType)
+                            }.getOrNull()
+                            val hasHdr10Profile = caps?.profileLevels?.any {
+                                it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10
+                            } == true
+                            if (hasHdr10Profile) {
+                                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10)
+                            }
                         }
                     }
                     HdrMode.HLG -> {
@@ -625,7 +941,6 @@ class LocalTranscodeEngine(
                 rawH = config.resolutionTarget.height ?: 1080
             }
         }
-        // MediaCodec requires even dimensions (multiple of 2; align to 16 for universal hardware support)
         val alignedW = (rawW / 16).coerceAtLeast(8) * 16
         val alignedH = (rawH / 16).coerceAtLeast(8) * 16
         return alignedW to alignedH
@@ -659,29 +974,21 @@ class LocalTranscodeEngine(
         }
     }
 
-    private fun finalizeReport(
+    private suspend fun finalizeReport(
         outFile: File,
         width: Int,
         height: Int,
         fps: Int,
         config: TranscodeConfig,
-        encoderInfo: CodecCapabilityInfo,
+        attempt: EncoderAttempt,
         durationMs: Long,
         elapsedMs: Long,
         notes: List<String>
     ): TranscodeReport {
         val size = outFile.length()
-        val digest = MessageDigest.getInstance("SHA-256")
-        outFile.inputStream().use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val r = input.read(buf)
-                if (r <= 0) break
-                digest.update(buf, 0, r)
-            }
-        }
-        val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
-        val actualMbps = if (durationMs > 0) (size * 8.0) / (durationMs * 1000.0) else config.bitrateMbps
+        val shaResult = Sha256IntegrityEngine.hashFile(outFile)
+        val actualMbps = if (durationMs > 0) (size * 8.0) / (durationMs * 1000.0) else (attempt.bitrateBps / 1_000_000.0)
+        val containerInfo = parseHeadOfFile(outFile)
 
         val retriever = MediaMetadataRetriever()
         val verifiedDuration = runCatching {
@@ -692,9 +999,10 @@ class LocalTranscodeEngine(
         }
 
         val hdrNote = when {
-            config.hdrMode == HdrMode.HDR10 && encoderInfo.supports10BitHdr -> "HDR10 (BT.2020 PQ 10-bit)"
-            config.hdrMode == HdrMode.DOLBY_VISION_COMPAT -> "Dolby Vision Compat / ${if (encoderInfo.supports10BitHdr) "10-bit HDR10 Base" else "BT.2020 Metadata"}"
-            config.hdrMode == HdrMode.HLG -> "HLG (BT.2020)"
+            attempt.hdrMode == HdrMode.HDR10 && attempt.forceHdr10Profile -> "HDR10 (BT.2020 PQ 10-bit)"
+            attempt.hdrMode == HdrMode.DOLBY_VISION_COMPAT -> "Dolby Vision Compat / ${if (attempt.forceHdr10Profile) "10-bit HDR10 Base" else "BT.2020 Metadata"}"
+            attempt.hdrMode == HdrMode.HDR10 -> "HDR10 Metadata (BT.2020 PQ Compat)"
+            attempt.hdrMode == HdrMode.HLG -> "HLG (BT.2020)"
             else -> "SDR (BT.709)"
         }
 
@@ -707,19 +1015,36 @@ class LocalTranscodeEngine(
             outputFps = fps,
             requestedBitrateMbps = config.bitrateMbps,
             actualBitrateMbps = actualMbps,
-            encoderUsed = encoderInfo.name,
-            hardwareAccelerated = encoderInfo.isHardwareAccelerated,
+            encoderUsed = attempt.encoderInfo.name,
+            hardwareAccelerated = attempt.encoderInfo.isHardwareAccelerated,
             hdrPreservedOrApplied = hdrNote,
             durationMs = verifiedDuration,
             elapsedMs = elapsedMs,
-            sha256Hex = sha256,
-            notes = notes
+            sha256Hex = shaResult.sha256Hex,
+            notes = notes,
+            isRemuxCopy = false,
+            selectionReason = attempt.fallbackNote ?: attempt.encoderInfo.selectionRationale,
+            outputContainerInfo = containerInfo
         )
     }
 
-    /**
-     * Runs a quick real MediaCodec configure/release probe for DiagnosticsRunner without mock fakes.
-     */
+    private fun parseHeadOfFile(file: File): com.example.model.ParsedContainerInfo? {
+        return runCatching {
+            val max = minOf(file.length(), 1024L * 1024L).toInt()
+            if (max < 12) return@runCatching null
+            val bytes = ByteArray(max)
+            file.inputStream().use { input ->
+                var off = 0
+                while (off < max) {
+                    val r = input.read(bytes, off, max - off)
+                    if (r <= 0) break
+                    off += r
+                }
+                IsobmffAtomParser.parse(if (off == max) bytes else bytes.copyOf(off))
+            }
+        }.getOrNull()
+    }
+
     fun probeEncoderAvailability(): Pair<Boolean, String> {
         val list = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
         val avcOrHevc = list.firstOrNull { info ->

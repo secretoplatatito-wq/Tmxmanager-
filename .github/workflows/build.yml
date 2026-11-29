@@ -111,6 +111,32 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
+      - name: Cache Robolectric Android-All JARs
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/src/test/**') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+
+      - name: Pre-fetch Robolectric SDK 35 artifact (avoid runtime HttpURLConnection flakes)
+        run: |
+          VER="15-robolectric-13954326-i7"
+          DEST="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$VER"
+          mkdir -p "$DEST"
+          for EXT in pom pom.sha512 jar jar.sha512; do
+            FILE="android-all-instrumented-$VER.$EXT"
+            if [ ! -s "$DEST/$FILE" ]; then
+              curl -fsSL --retry 5 --retry-delay 2 \
+                "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/$VER/$FILE" \
+                -o "$DEST/$FILE" || \
+              curl -fsSL --retry 5 --retry-delay 2 \
+                "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$VER/$FILE" \
+                -o "$DEST/$FILE" || true
+            fi
+          done
+          ls -lh "$DEST"
+
       - name: Run Android Unit & Robolectric Tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
@@ -141,7 +167,9 @@ jobs:
           fi
           cp app/src/main/assets/tmx-tiktok-hq-bridge.xpi dist/tmx-tiktok-hq-bridge.xpi
           cp app/src/main/assets/tmx-tiktok-hq-bridge.zip dist/tmx-tiktok-hq-bridge.zip
+          (cd dist && sha256sum * > SHA256SUMS.txt)
           ls -lh dist/
+          cat dist/SHA256SUMS.txt
 
       - name: Upload Build Artifacts (Workflow Run)
         uses: actions/upload-artifact@v6

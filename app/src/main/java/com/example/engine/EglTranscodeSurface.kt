@@ -12,6 +12,8 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.opengl.Matrix
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -33,6 +35,7 @@ class EglTranscodeSurface(encoderInputSurface: Surface) {
     private var textureIdOes = 0
     private var surfaceTexture: SurfaceTexture? = null
     private var decoderSurface: Surface? = null
+    private var frameThread: HandlerThread? = null
 
     private val vertexBuffer: FloatBuffer
     private val texMatrix = FloatArray(16)
@@ -164,8 +167,11 @@ class EglTranscodeSurface(encoderInputSurface: Surface) {
     }
 
     fun createDecoderInputSurface(onFrameAvailable: () -> Unit): Surface {
+        val thread = HandlerThread("TmxFrameWaiter").apply { start() }
+        frameThread = thread
+        val handler = Handler(thread.looper)
         val st = SurfaceTexture(textureIdOes)
-        st.setOnFrameAvailableListener { onFrameAvailable() }
+        st.setOnFrameAvailableListener({ onFrameAvailable() }, handler)
         surfaceTexture = st
         val surf = Surface(st)
         decoderSurface = surf
@@ -255,6 +261,8 @@ class EglTranscodeSurface(encoderInputSurface: Surface) {
     fun release() {
         runCatching { decoderSurface?.release() }
         runCatching { surfaceTexture?.release() }
+        runCatching { frameThread?.quitSafely() }
+        frameThread = null
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface)

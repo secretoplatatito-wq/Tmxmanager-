@@ -224,7 +224,21 @@ data class MediaInspectionResult(
     val colorTransfer: String?,
     val isHdr: Boolean,
     val hdrFormat: String?,
-    val sha256Hex: String
+    val sha256Hex: String,
+    val rotationDegrees: Int? = null,
+    val audioSampleRateHz: Int? = null,
+    val audioChannels: Int? = null,
+    val videoProfile: String? = null,
+    val bitDepth: Int? = null,
+    val chromaSubsampling: String? = null,
+    val pixelFormat: String? = null,
+    val matrixCoefficients: String? = null,
+    val maxCllNits: Int? = null,
+    val maxFallNits: Int? = null,
+    val masteringDisplay: String? = null,
+    val dolbyVisionProfile: String? = null,
+    val containerFormat: String? = null,
+    val parsedContainer: ParsedContainerInfo? = null
 )
 
 data class CodecCapabilityInfo(
@@ -237,7 +251,11 @@ data class CodecCapabilityInfo(
     val maxFps: Int?,
     val maxBitrateBps: Int?,
     val supports10BitHdr: Boolean,
-    val supportsDolbyVision: Boolean
+    val supportsDolbyVision: Boolean,
+    val accelerationType: CodecAccelerationType = if (isHardwareAccelerated) CodecAccelerationType.HARDWARE else CodecAccelerationType.SOFTWARE,
+    val profileNames: List<String> = emptyList(),
+    val colorFormatNames: List<String> = emptyList(),
+    val selectionRationale: String = ""
 )
 
 data class DeviceHardwareProfile(
@@ -262,7 +280,15 @@ data class DeviceHardwareProfile(
     val termuxInstalled: Boolean,
     val shizukuInstalled: Boolean,
     val firefoxInstalled: Boolean,
-    val codecs: List<CodecCapabilityInfo>
+    val codecs: List<CodecCapabilityInfo>,
+    val totalStorageMb: Long = 0L,
+    val availableStorageMb: Long = 0L,
+    val batteryPercent: Int? = null,
+    val batteryCharging: Boolean = false,
+    val glesVersion: String = "Unavailable",
+    val glesExtensionsCount: Int = 0,
+    val hardwareDecodersCount: Int = 0,
+    val softwareDecodersCount: Int = 0
 )
 
 data class TranscodeReport(
@@ -280,7 +306,10 @@ data class TranscodeReport(
     val durationMs: Long,
     val elapsedMs: Long,
     val sha256Hex: String,
-    val notes: List<String>
+    val notes: List<String>,
+    val isRemuxCopy: Boolean = false,
+    val selectionReason: String = "",
+    val outputContainerInfo: ParsedContainerInfo? = null
 )
 
 sealed interface TranscodeJobState {
@@ -298,7 +327,11 @@ sealed interface TranscodeJobState {
     ) : TranscodeJobState
     data class Completed(val report: TranscodeReport) : TranscodeJobState
     data class Cancelled(val reason: String) : TranscodeJobState
-    data class Error(val message: String, val suggestion: String? = null) : TranscodeJobState
+    data class Error(
+        val message: String,
+        val suggestion: String? = null,
+        val failureDetail: TmxFailureDetail? = null
+    ) : TranscodeJobState
 }
 
 data class TerminalEntry(
@@ -311,11 +344,13 @@ data class TerminalEntry(
 data class DiagnosticTestResult(
     val name: String,
     val passed: Boolean,
-    val detail: String
+    val detail: String,
+    val errorCode: TmxErrorCode? = null
 )
 
 data class AppSettings(
     val executionMode: ExecutionMode = ExecutionMode.AUTO,
+    val complexityMode: UsageComplexityMode = UsageComplexityMode.SIMPLE,
     val preserveOriginalMedia: Boolean = true,
     val autoVerifySha256: Boolean = true,
     val thermalGuardEnabled: Boolean = true,

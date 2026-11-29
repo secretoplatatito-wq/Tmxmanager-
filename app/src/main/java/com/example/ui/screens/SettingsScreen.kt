@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AppSettings
 import com.example.model.ExecutionMode
 import com.example.model.ThemeVariant
+import com.example.model.UsageComplexityMode
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.SpringGlassPill
 import com.example.ui.theme.LocalTmxAccent
@@ -32,6 +33,7 @@ import com.example.ui.theme.SpecularWhite
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    onComplexityModeChange: (UsageComplexityMode) -> Unit,
     onExecutionModeChange: (ExecutionMode) -> Unit,
     onPreserveOriginalChange: (Boolean) -> Unit,
     onAutoSha256Change: (Boolean) -> Unit,
@@ -52,6 +54,36 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item {
+                LiquidGlassCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Workspace Complexity Mode", style = MaterialTheme.typography.titleMedium, color = SpecularWhite)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            UsageComplexityMode.entries.forEach { mode ->
+                                SpringGlassPill(
+                                    selected = settings.complexityMode == mode,
+                                    onClick = { onComplexityModeChange(mode) },
+                                    modifier = Modifier.testTag("settings_complexity_${mode.name.lowercase()}")
+                                ) {
+                                    Text(mode.label, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                        Text(
+                            text = settings.complexityMode.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = accent.glow
+                        )
+                    }
+                }
+            }
+
             item {
                 LiquidGlassCard {
                     Column(
@@ -97,7 +129,7 @@ fun SettingsScreen(
                         )
                         SettingSwitchRow(
                             title = "Compute SHA-256 Digest Automatically",
-                            subtitle = "Generates cryptographic proof for source and output masters.",
+                            subtitle = "Generates streaming cryptographic proof for source and output masters.",
                             checked = settings.autoVerifySha256,
                             onCheckedChange = onAutoSha256Change
                         )
@@ -151,6 +183,22 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            item {
+                LiquidGlassCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Privacy & Scoped Access Policy", style = MaterialTheme.typography.titleMedium, color = SpecularWhite)
+                        Text(
+                            text = "• Uses zero-permission Android Photo Picker and Storage Access Framework.\n• No background telemetry, tracking SDKs, or hidden network uploads.\n• Network traffic occurs only if you supply an authorized HTTPS upload URL in TikTok Bridge.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

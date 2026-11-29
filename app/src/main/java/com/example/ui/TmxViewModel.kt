@@ -8,13 +8,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AiAdvisorRepository
 import com.example.data.OfflineLocalAdvisorRepository
 import com.example.data.SettingsRepository
+import com.example.engine.CompatibilityAndHdrAnalyzer
 import com.example.engine.DeviceCapabilityDetector
 import com.example.engine.DiagnosticsRunner
 import com.example.engine.ExtensionPackager
 import com.example.engine.FfmpegCommandBuilder
+import com.example.engine.ImageLabEngine
 import com.example.engine.LocalTranscodeEngine
 import com.example.engine.MediaInspector
 import com.example.engine.TmxTerminalEngine
+import com.example.engine.UploadManagerEngine
 import com.example.model.AppSettings
 import com.example.model.AudioCodecType
 import com.example.model.BitrateUnit
@@ -23,16 +26,31 @@ import com.example.model.ContainerFormat
 import com.example.model.DeviceHardwareProfile
 import com.example.model.DiagnosticTestResult
 import com.example.model.ExecutionMode
+import com.example.model.HdrComparisonResult
 import com.example.model.HdrMode
+import com.example.model.ImageConversionResult
+import com.example.model.ImageExportFormat
+import com.example.model.ImageInspectionDetail
+import com.example.model.JobQueueStatus
 import com.example.model.MediaInputKind
 import com.example.model.MediaInspectionResult
+import com.example.model.PlannedChangeSummary
+import com.example.model.ProcessingJobRecord
+import com.example.model.ProcessingOperationType
 import com.example.model.ProcessingPreset
 import com.example.model.ResolutionTarget
 import com.example.model.TerminalEntry
 import com.example.model.ThemeVariant
+import com.example.model.TmxErrorMapper
+import com.example.model.TmxFailureDetail
+import com.example.model.TmxHqCompatibilityReport
 import com.example.model.TranscodeConfig
 import com.example.model.TranscodeJobState
+import com.example.model.UploadPlatformProfile
+import com.example.model.UploadSessionStatus
+import com.example.model.UsageComplexityMode
 import com.example.model.VideoCodecType
+import com.example.model.WorkspaceFileEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +62,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.File
 
 class TmxViewModel(application: Application) : AndroidViewModel(application) {
@@ -56,6 +75,8 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
     private val extensionPackager = ExtensionPackager(context)
     private val terminalEngine = TmxTerminalEngine(context, capabilityDetector)
     private val diagnosticsRunner = DiagnosticsRunner(capabilityDetector, transcodeEngine, extensionPackager)
+    private val imageLabEngine = ImageLabEngine(context)
+    private val uploadEngine = UploadManagerEngine(context)
     private val advisorRepo: AiAdvisorRepository = OfflineLocalAdvisorRepository()
 
     val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow.stateIn(
@@ -70,18 +91,45 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
     private val _config = MutableStateFlow(TranscodeConfig.fromPreset(ProcessingPreset.BEST))
     val config: StateFlow<TranscodeConfig> = _config.asStateFlow()
 
+    private val _preferRemuxCopy = MutableStateFlow(true)
+    val preferRemuxCopy: StateFlow<Boolean> = _preferRemuxCopy.asStateFlow()
+
     private val _selectedMedia = MutableStateFlow<MediaInspectionResult?>(null)
     val selectedMedia: StateFlow<MediaInspectionResult?> = _selectedMedia.asStateFlow()
 
+    private val _selectedPlatformProfile = MutableStateFlow(UploadPlatformProfile.TIKTOK)
+    val selectedPlatformProfile: StateFlow<UploadPlatformProfile> = _selectedPlatformProfile.asStateFlow()
+
     private val _jobState = MutableStateFlow<TranscodeJobState>(TranscodeJobState.Idle)
     val jobState: StateFlow<TranscodeJobState> = _jobState.asStateFlow()
+
+    private val _queueJobs = MutableStateFlow<List<ProcessingJobRecord>>(emptyList())
+    val queueJobs: StateFlow<List<ProcessingJobRecord>> = _queueJobs.asStateFlow()
+
+    private val _recentFailures = MutableStateFlow<List<TmxFailureDetail>>(emptyList())
+    val recentFailures: StateFlow<List<TmxFailureDetail>> = _recentFailures.asStateFlow()
+
+    private val _uploadStatus = MutableStateFlow(UploadSessionStatus())
+    val uploadStatus: StateFlow<UploadSessionStatus> = _uploadStatus.asStateFlow()
+
+    private val _workspaceFiles = MutableStateFlow<List<WorkspaceFileEntry>>(emptyList())
+    val workspaceFiles: StateFlow<List<WorkspaceFileEntry>> = _workspaceFiles.asStateFlow()
+
+    private val _imageDetail = MutableStateFlow<ImageInspectionDetail?>(null)
+    val imageDetail: StateFlow<ImageInspectionDetail?> = _imageDetail.asStateFlow()
+
+    private val _imageResult = MutableStateFlow<ImageConversionResult?>(null)
+    val imageResult: StateFlow<ImageConversionResult?> = _imageResult.asStateFlow()
+
+    private val _imageBusy = MutableStateFlow(false)
+    val imageBusy: StateFlow<Boolean> = _imageBusy.asStateFlow()
 
     private val _terminalHistory = MutableStateFlow(
         listOf(
             TerminalEntry(
                 id = 1L,
-                command = "tmx-init",
-                output = "TMXManager Beta Engine ready (Local MediaCodec + EGL14). Type 'help' for commands."
+                command = "tmx version",
+                output = "TMXManager 2.0 Engine ready (Local MediaCodec + EGL14 + ISOBMFF Atom Lab). Type 'tmx help' for commands."
             )
         )
     )
@@ -108,7 +156,41 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = capabilityDetector.validateConfig(_config.value, _hardwareProfile.value, ExecutionMode.AUTO)
     )
 
+    val compatibilityReport: StateFlow<TmxHqCompatibilityReport?> = combine(
+        _selectedMedia,
+        _selectedPlatformProfile
+    ) { media, profile ->
+        media?.let { mediaInspector.buildCompatibilityReport(it, profile) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val plannedChanges: StateFlow<PlannedChangeSummary> = combine(
+        _selectedMedia,
+        _config,
+        _hardwareProfile,
+        _preferRemuxCopy
+    ) { media, cfg, hw, remux ->
+        CompatibilityAndHdrAnalyzer.buildPlannedChangeSummary(media, cfg, hw, remux)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        CompatibilityAndHdrAnalyzer.buildPlannedChangeSummary(null, _config.value, _hardwareProfile.value, true)
+    )
+
+    val hdrComparison: StateFlow<HdrComparisonResult> = combine(
+        _selectedMedia,
+        _config,
+        _jobState
+    ) { media, cfg, job ->
+        val completedReport = (job as? TranscodeJobState.Completed)?.report
+        CompatibilityAndHdrAnalyzer.compareHdr(media, cfg, completedReport)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        CompatibilityAndHdrAnalyzer.compareHdr(null, _config.value, null)
+    )
+
     private var activeTranscodeJob: Job? = null
+    private var activeUploadJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -118,8 +200,8 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure {
                 _extensionHashInfo.value = "Extension bundle error: ${it.localizedMessage}"
             }
+            refreshWorkspaceFiles()
         }
-        // Periodic lightweight thermal & RAM telemetry refresh
         viewModelScope.launch(Dispatchers.Default) {
             while (true) {
                 delay(4_000L)
@@ -130,6 +212,14 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectPreset(preset: ProcessingPreset) {
         _config.value = TranscodeConfig.fromPreset(preset)
+    }
+
+    fun setPreferRemuxCopy(enabled: Boolean) {
+        _preferRemuxCopy.value = enabled
+    }
+
+    fun setPlatformProfile(profile: UploadPlatformProfile) {
+        _selectedPlatformProfile.value = profile
     }
 
     fun updateConfig(transform: (TranscodeConfig) -> TranscodeConfig) {
@@ -176,9 +266,12 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedMedia.value = inspected
                 _jobState.value = TranscodeJobState.Idle
             } catch (e: Exception) {
+                val failure = TmxErrorMapper.mapThrowable(e, "Media Inspection", "Metadata Extraction")
+                recordFailure(failure)
                 _jobState.value = TranscodeJobState.Error(
-                    message = e.localizedMessage ?: "Failed to inspect selected media.",
-                    suggestion = "Verify the file is a valid image or video format accessible via Android Photo Picker / SAF."
+                    message = "${failure.errorCode.code}: ${failure.technicalExplanation}",
+                    suggestion = failure.suggestedAction,
+                    failureDetail = failure
                 )
             }
         }
@@ -186,37 +279,257 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startTranscode() {
         val media = _selectedMedia.value ?: return
+        val op = if (media.kind == MediaInputKind.IMAGE) {
+            ProcessingOperationType.IMAGE_TO_VIDEO
+        } else {
+            plannedChanges.value.operationType
+        }
+        val jobRecord = ProcessingJobRecord(
+            sourceName = media.displayName,
+            sourceUri = media.uri,
+            destinationLabel = "tmx_outputs/${media.displayName.substringBeforeLast('.')}.${_config.value.container.extension}",
+            operationType = op,
+            configSnapshot = _config.value,
+            status = JobQueueStatus.INITIALIZING,
+            startedAtMs = System.currentTimeMillis(),
+            logs = listOf("Initialized ${op.label} (${_config.value.codec.displayName} / ${_config.value.hdrMode.label})")
+        )
+        _queueJobs.value = listOf(jobRecord) + _queueJobs.value.take(19)
+        executeJobRecord(jobRecord, media)
+    }
+
+    fun enqueueCurrentMedia() {
+        val media = _selectedMedia.value ?: return
+        val op = if (media.kind == MediaInputKind.IMAGE) {
+            ProcessingOperationType.IMAGE_TO_VIDEO
+        } else {
+            plannedChanges.value.operationType
+        }
+        val record = ProcessingJobRecord(
+            sourceName = media.displayName,
+            sourceUri = media.uri,
+            destinationLabel = "tmx_outputs/${media.displayName.substringBeforeLast('.')}.${_config.value.container.extension}",
+            operationType = op,
+            configSnapshot = _config.value,
+            status = JobQueueStatus.PENDING,
+            logs = listOf("Queued ${op.label} at ${System.currentTimeMillis()}")
+        )
+        _queueJobs.value = _queueJobs.value + record
+        _extensionStatusMessage.value = "Queued job [${record.id}] for ${media.displayName}."
+    }
+
+    fun startQueueJob(jobId: String) {
+        val job = _queueJobs.value.firstOrNull { it.id == jobId } ?: return
+        viewModelScope.launch {
+            val media = _selectedMedia.value?.takeIf { it.uri == job.sourceUri }
+                ?: runCatching { mediaInspector.inspectUri(job.sourceUri, null) }.getOrNull()
+            if (media == null) {
+                val failure = TmxErrorMapper.mapThrowable(IllegalStateException("Source URI unavailable"), "Queue Job", "Inspect")
+                updateQueueJob(jobId) { it.copy(status = JobQueueStatus.FAILED, failure = failure) }
+                recordFailure(failure)
+                return@launch
+            }
+            executeJobRecord(job, media)
+        }
+    }
+
+    fun removeQueueJob(jobId: String) {
+        _queueJobs.value = _queueJobs.value.filterNot { it.id == jobId }
+    }
+
+    fun moveQueueJobUp(jobId: String) {
+        val list = _queueJobs.value.toMutableList()
+        val idx = list.indexOfFirst { it.id == jobId }
+        if (idx > 0) {
+            val item = list.removeAt(idx)
+            list.add(idx - 1, item)
+            _queueJobs.value = list
+        }
+    }
+
+    private fun executeJobRecord(job: ProcessingJobRecord, media: MediaInspectionResult) {
         activeTranscodeJob?.cancel()
         activeTranscodeJob = viewModelScope.launch {
             _hardwareProfile.value = capabilityDetector.inspectDevice()
             val currentSettings = settings.value
+            updateQueueJob(job.id) {
+                it.copy(
+                    status = JobQueueStatus.RUNNING,
+                    startedAtMs = System.currentTimeMillis(),
+                    failure = null
+                )
+            }
             try {
                 val report = transcodeEngine.transcode(
                     source = media,
-                    config = _config.value,
+                    config = job.configSnapshot,
                     hardwareProfile = _hardwareProfile.value,
                     executionMode = currentSettings.executionMode,
                     thermalGuardEnabled = currentSettings.thermalGuardEnabled,
+                    preferRemuxCopy = _preferRemuxCopy.value,
                     onProgress = { progressState ->
                         _jobState.value = progressState
+                        updateQueueJob(job.id) {
+                            it.copy(status = JobQueueStatus.RUNNING, progress = progressState.progress)
+                        }
                     }
                 )
+                updateQueueJob(job.id) {
+                    it.copy(
+                        status = JobQueueStatus.COMPLETED,
+                        progress = 1f,
+                        completedAtMs = System.currentTimeMillis(),
+                        report = report,
+                        logs = it.logs + "Verified output SHA-256: ${report.sha256Hex.take(16)}..."
+                    )
+                }
                 _jobState.value = TranscodeJobState.Completed(report)
+                refreshWorkspaceFiles()
             } catch (ce: CancellationException) {
+                updateQueueJob(job.id) {
+                    it.copy(status = JobQueueStatus.CANCELLED, completedAtMs = System.currentTimeMillis())
+                }
                 _jobState.value = TranscodeJobState.Cancelled("Processing interrupted cleanly; original file preserved untouched.")
                 throw ce
             } catch (e: Exception) {
+                val failure = TmxErrorMapper.mapThrowable(e, job.operationType.label, "MediaCodec / Muxer")
+                recordFailure(failure)
+                updateQueueJob(job.id) {
+                    it.copy(
+                        status = JobQueueStatus.FAILED,
+                        completedAtMs = System.currentTimeMillis(),
+                        failure = failure,
+                        logs = it.logs + "${failure.errorCode.code}: ${failure.technicalExplanation}"
+                    )
+                }
                 _jobState.value = TranscodeJobState.Error(
-                    message = e.localizedMessage ?: "Local transcode failed.",
-                    suggestion = "Try switching Execution Mode to Software or lowering resolution/FPS if hardware encoder rejected the profile."
+                    message = "${failure.errorCode.code}: ${failure.technicalExplanation}",
+                    suggestion = failure.suggestedAction,
+                    failureDetail = failure
                 )
             }
         }
     }
 
+    private fun updateQueueJob(jobId: String, transform: (ProcessingJobRecord) -> ProcessingJobRecord) {
+        _queueJobs.value = _queueJobs.value.map { if (it.id == jobId) transform(it) else it }
+    }
+
+    private fun recordFailure(detail: TmxFailureDetail) {
+        _recentFailures.value = (listOf(detail) + _recentFailures.value).take(20)
+    }
+
     fun cancelTranscode() {
         activeTranscodeJob?.cancel()
         _jobState.value = TranscodeJobState.Cancelled("Cancelled by user. Original source file preserved untouched.")
+    }
+
+    fun startAuthorizedUpload(httpsUrl: String, chunkSizeMb: Int) {
+        val media = _selectedMedia.value ?: return
+        activeUploadJob?.cancel()
+        activeUploadJob = viewModelScope.launch {
+            try {
+                uploadEngine.uploadUriChunked(
+                    uri = media.uri,
+                    fileName = media.displayName,
+                    totalBytes = media.fileSizeBytes,
+                    mimeType = media.mimeType,
+                    httpsUploadUrl = httpsUrl.trim(),
+                    chunkSizeBytes = chunkSizeMb.coerceIn(5, 64) * 1024L * 1024L,
+                    onStatusUpdate = { status ->
+                        _uploadStatus.value = status
+                        status.failure?.let { recordFailure(it) }
+                    }
+                )
+            } catch (_: CancellationException) {
+                // Handled by UploadManagerEngine
+            }
+        }
+    }
+
+    fun cancelAuthorizedUpload() {
+        activeUploadJob?.cancel()
+    }
+
+    fun inspectImageForLab(uri: Uri) {
+        viewModelScope.launch {
+            _imageBusy.value = true
+            runCatching {
+                imageLabEngine.inspectImage(uri)
+            }.onSuccess {
+                _imageDetail.value = it
+                _imageResult.value = null
+            }.onFailure {
+                val failure = TmxErrorMapper.mapThrowable(it, "Image Lab", "EXIF / Decode")
+                recordFailure(failure)
+                _extensionStatusMessage.value = "${failure.errorCode.code}: ${failure.technicalExplanation}"
+            }
+            _imageBusy.value = false
+        }
+    }
+
+    fun convertImageInLab(format: ImageExportFormat, quality: Int, targetW: Int?, targetH: Int?) {
+        val detail = _imageDetail.value ?: return
+        viewModelScope.launch {
+            _imageBusy.value = true
+            runCatching {
+                imageLabEngine.convertImage(detail, format, quality, targetW, targetH)
+            }.onSuccess {
+                _imageResult.value = it
+                refreshWorkspaceFiles()
+            }.onFailure {
+                val failure = TmxErrorMapper.mapThrowable(it, "Image Conversion", format.label)
+                recordFailure(failure)
+                _extensionStatusMessage.value = "${failure.errorCode.code}: ${failure.technicalExplanation}"
+            }
+            _imageBusy.value = false
+        }
+    }
+
+    fun refreshWorkspaceFiles() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val outDir = File(context.filesDir, "tmx_outputs")
+            val cacheDir = File(context.cacheDir, "tmx_exports")
+            val entries = mutableListOf<WorkspaceFileEntry>()
+            outDir.listFiles()?.forEach { f ->
+                entries += WorkspaceFileEntry(f.name, f.absolutePath, f.length(), f.lastModified(), false)
+            }
+            cacheDir.listFiles()?.forEach { f ->
+                entries += WorkspaceFileEntry(f.name, f.absolutePath, f.length(), f.lastModified(), true)
+            }
+            _workspaceFiles.value = entries.sortedByDescending { it.lastModifiedMs }
+        }
+    }
+
+    fun deleteWorkspaceFile(path: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { File(path).delete() }
+            refreshWorkspaceFiles()
+        }
+    }
+
+    fun clearTempExports() {
+        viewModelScope.launch(Dispatchers.IO) {
+            File(context.cacheDir, "tmx_exports").listFiles()?.forEach { it.delete() }
+            refreshWorkspaceFiles()
+            _extensionStatusMessage.value = "Cleared temporary export cache safely; original media untouched."
+        }
+    }
+
+    fun buildExtensionPairingJson(): String? {
+        val media = _selectedMedia.value
+        val completed = (_jobState.value as? TranscodeJobState.Completed)?.report
+        val name = completed?.outputDisplayName ?: media?.displayName ?: return null
+        val size = completed?.outputSizeBytes ?: media?.fileSizeBytes ?: return null
+        val sha = completed?.sha256Hex ?: media?.sha256Hex ?: return null
+        return JSONObject().apply {
+            put("bridgeProtocol", "tmx-handoff-v2")
+            put("fileName", name)
+            put("byteLength", size)
+            put("sha256", sha)
+            put("hdrSummary", completed?.hdrPreservedOrApplied ?: media?.hdrFormat ?: "SDR")
+            put("generatedAtMs", System.currentTimeMillis())
+        }.toString(2)
     }
 
     fun saveCompletedOutputToUri(destinationUri: Uri) {
@@ -235,6 +548,21 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveWorkspaceFileToUri(filePath: String, destinationUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val src = File(filePath)
+                context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                    src.inputStream().use { it.copyTo(out) }
+                } ?: error("Unable to open destination URI.")
+            }.onSuccess {
+                _extensionStatusMessage.value = "Exported ${File(filePath).name} cleanly."
+            }.onFailure {
+                _extensionStatusMessage.value = "Export failed: ${it.localizedMessage}"
+            }
+        }
+    }
+
     fun createShareOutputIntent(): Intent? {
         val completed = _jobState.value as? TranscodeJobState.Completed ?: return null
         val file = File(completed.report.outputFilePath)
@@ -245,7 +573,7 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
             putExtra(Intent.EXTRA_STREAM, shareUri)
             putExtra(
                 Intent.EXTRA_TEXT,
-                "TMXManager Beta Output • ${completed.report.outputWidth}x${completed.report.outputHeight} @ ${completed.report.outputFps}FPS • SHA-256: ${completed.report.sha256Hex.take(16)}..."
+                "TMXManager 2.0 Output • ${completed.report.outputWidth}x${completed.report.outputHeight} @ ${completed.report.outputFps}FPS • SHA-256: ${completed.report.sha256Hex.take(16)}..."
             )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -260,14 +588,21 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.Default) {
             val hw = capabilityDetector.inspectDevice()
             _hardwareProfile.value = hw
-            val (out, isErr) = terminalEngine.execute(trimmed, hw, _selectedMedia.value, _config.value)
+            val (out, isErr) = terminalEngine.execute(
+                rawCommand = trimmed,
+                hardware = hw,
+                currentMedia = _selectedMedia.value,
+                config = _config.value,
+                queueJobs = _queueJobs.value,
+                diagnostics = _diagnostics.value
+            )
             val entry = TerminalEntry(
                 id = System.nanoTime(),
                 command = trimmed,
                 output = out,
                 isError = isErr
             )
-            _terminalHistory.value = (_terminalHistory.value + entry).takeLast(40)
+            _terminalHistory.value = (_terminalHistory.value + entry).takeLast(50)
         }
     }
 
@@ -309,6 +644,10 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.Default) {
             _hardwareProfile.value = capabilityDetector.inspectDevice()
         }
+    }
+
+    fun setComplexityMode(mode: UsageComplexityMode) {
+        viewModelScope.launch { settingsRepo.updateSettings { it.copy(complexityMode = mode) } }
     }
 
     fun updateExecutionMode(mode: ExecutionMode) {

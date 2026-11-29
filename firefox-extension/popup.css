@@ -30,9 +30,9 @@ body[data-theme="neon-amethyst"] {
 
 body {
   margin: 0;
-  min-width: 372px;
-  max-width: 520px;
-  min-height: 540px;
+  min-width: 376px;
+  max-width: 540px;
+  min-height: 560px;
   background: radial-gradient(circle at 18% 12%, rgba(168, 85, 247, 0.28), transparent 46%),
               radial-gradient(circle at 85% 88%, rgba(109, 40, 217, 0.24), transparent 52%),
               var(--bg-base);
@@ -77,6 +77,18 @@ body {
   margin-bottom: 10px;
 }
 
+.card-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.card-head-row h2 {
+  margin: 0;
+}
+
 .brand-badge {
   width: 34px;
   height: 34px;
@@ -109,8 +121,8 @@ h2 {
   color: var(--text-muted);
 }
 
-.status-pill {
-  margin-left: auto;
+.status-pill,
+.score-pill {
   font-size: 10px;
   font-weight: 700;
   padding: 4px 8px;
@@ -118,6 +130,16 @@ h2 {
   background: rgba(52, 211, 153, 0.14);
   color: var(--ok);
   border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.status-pill {
+  margin-left: auto;
+}
+
+.score-pill.warn {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.35);
 }
 
 .tab-bar {
@@ -173,7 +195,7 @@ h2 {
   padding: 7px 9px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .kv-item span {
@@ -201,10 +223,10 @@ button {
 .btn-secondary,
 .btn-danger {
   flex: 1;
-  min-width: 110px;
+  min-width: 96px;
   padding: 9px 10px;
   border-radius: 11px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   border: 1px solid transparent;
@@ -284,6 +306,33 @@ button:disabled {
   color: #e9d5ff;
 }
 
+.atom-details {
+  margin-top: 10px;
+  border: 1px solid rgba(192, 132, 252, 0.22);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.atom-details summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-bright);
+}
+
+.atom-pre {
+  margin: 8px 0 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: #ddd6fe;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
 .diag-list {
   margin: 0;
   padding: 0;
@@ -291,6 +340,10 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.compact-list {
+  margin-top: 10px;
 }
 
 .diag-list li {
@@ -308,7 +361,7 @@ button:disabled {
 .drop-zone {
   border: 1.5px dashed rgba(192, 132, 252, 0.45);
   border-radius: 14px;
-  padding: 16px;
+  padding: 14px;
   text-align: center;
   cursor: pointer;
   display: flex;
@@ -349,6 +402,11 @@ button:disabled {
   background: rgba(0, 0, 0, 0.36);
   color: var(--text-main);
   font-size: 11.5px;
+}
+
+.compact-select {
+  padding: 5px 7px;
+  font-size: 11px;
 }
 
 .progress-wrap {

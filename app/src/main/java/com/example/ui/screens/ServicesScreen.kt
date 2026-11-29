@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
@@ -70,6 +72,7 @@ fun ServicesScreen(
     onRunCommand: (String) -> Unit,
     onExportExtension: (String, android.net.Uri) -> Unit,
     onBuildShareIntent: suspend (String) -> Intent,
+    onNavigateRoute: (String) -> Unit,
     onClearStatus: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -77,6 +80,7 @@ fun ServicesScreen(
     val scope = rememberCoroutineScope()
     val accent = LocalTmxAccent.current
     var commandInput by remember { mutableStateOf("") }
+    var terminalCopyMessage by remember { mutableStateOf<String?>(null) }
 
     val saveXpiLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/x-xpinstall")
@@ -95,7 +99,7 @@ fun ServicesScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Hardware & Thermal Engine
+            // Hardware & Thermal Engine + Workstation Hub
             item {
                 LiquidGlassCard {
                     Column(
@@ -119,8 +123,8 @@ fun ServicesScreen(
                         Text(
                             text = buildString {
                                 appendLine("SoC / ABI      : ${hardwareProfile.socModel} (${hardwareProfile.cpuCores} cores, ${hardwareProfile.cpuAbis.firstOrNull() ?: "?"})")
-                                appendLine("GPU Renderer   : ${hardwareProfile.gpuRenderer}")
-                                appendLine("RAM Available  : ${hardwareProfile.availableRamMb} MB / ${hardwareProfile.totalRamMb} MB")
+                                appendLine("GPU Renderer   : ${hardwareProfile.gpuRenderer} (${hardwareProfile.glesVersion})")
+                                appendLine("RAM / Storage  : ${hardwareProfile.availableRamMb} MB RAM • ${hardwareProfile.availableStorageMb} MB Storage Free")
                                 appendLine("Thermal State  : ${hardwareProfile.thermalStatusLabel} (API ${hardwareProfile.sdkInt})")
                                 appendLine("Display HDR    : ${hardwareProfile.displayHdrTypes.ifEmpty { listOf("SDR Only") }.joinToString()}")
                                 appendLine("Codecs         : ${hardwareProfile.hardwareEncodersCount} HW / ${hardwareProfile.softwareEncodersCount} SW Video Encoders")
@@ -129,27 +133,83 @@ fun ServicesScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = SpecularWhite
                         )
+
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.Hub, contentDescription = null, tint = accent.glow)
+                            Text("Workstation Laboratories", style = MaterialTheme.typography.titleSmall, color = accent.glow)
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val destinations = listOf(
+                                "media_lab" to "Media Lab",
+                                "tiktok_bridge" to "TikTok Bridge",
+                                "hardware_intel" to "Hardware Intel",
+                                "codec_lab" to "Codec Lab",
+                                "hdr_lab" to "HDR Lab",
+                                "queue" to "Queue",
+                                "diagnostics" to "Diagnostics",
+                                "file_manager" to "Files",
+                                "image_lab" to "Image Lab"
+                            )
+                            destinations.forEach { (route, label) ->
+                                SpringGlassPill(
+                                    selected = false,
+                                    onClick = { onNavigateRoute(route) },
+                                    modifier = Modifier.testTag("hub_$route")
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, color = SpecularWhite)
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Built-in Kotlin Terminal & FFprobe / Termux / Shizuku Console
+            // Built-in Kotlin Terminal & tmx_* Console
             item {
                 LiquidGlassCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Terminal, contentDescription = null, tint = accent.glow)
-                            Text("TMX Kotlin Terminal & FFprobe Shell", style = MaterialTheme.typography.titleMedium, color = SpecularWhite)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.Terminal, contentDescription = null, tint = accent.glow)
+                                Text("TMX Kotlin Terminal & FFprobe Shell", style = MaterialTheme.typography.titleMedium, color = SpecularWhite)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val transcript = terminalHistory.joinToString("\n\n") { "$ ${it.command}\n${it.output}" }
+                                    copyTextToClipboard(context, "TMX Terminal Log", transcript)
+                                    terminalCopyMessage = "Copied terminal transcript."
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy terminal output")
+                            }
                         }
 
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("tmx-codecs", "tmx-thermal", "tmx-probe", "tmx-ffmpeg", "lscpu", "free", "termux", "shizuku", "clear").forEach { quick ->
+                            listOf(
+                                "tmx help",
+                                "tmx system inspect",
+                                "tmx codec list",
+                                "tmx media probe",
+                                "tmx hdr inspect",
+                                "tmx diagnostics",
+                                "tmx-codecs",
+                                "termux",
+                                "clear"
+                            ).forEach { quick ->
                                 SpringGlassPill(
                                     selected = false,
                                     onClick = { onRunCommand(quick) }
@@ -183,6 +243,10 @@ fun ServicesScreen(
                             }
                         }
 
+                        terminalCopyMessage?.let {
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = EmeraldOk)
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -191,7 +255,7 @@ fun ServicesScreen(
                             OutlinedTextField(
                                 value = commandInput,
                                 onValueChange = { commandInput = it },
-                                label = { Text("Enter command (e.g. help, tmx-codecs)") },
+                                label = { Text("Enter command (e.g. tmx help, tmx codec list)") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -224,7 +288,7 @@ fun ServicesScreen(
                     ) {
                         Text("TMX TikTok HQ Bridge (Firefox Extension)", style = MaterialTheme.typography.titleMedium, color = SpecularWhite)
                         Text(
-                            text = "Preserves original video bytes locally, inspects ISOBMFF/EBML headers & HDR10 atoms, verifies SHA-256 integrity, and manages chunked uploads without false server-bypass claims.",
+                            text = "Preserves original video bytes locally, inspects ISOBMFF/EBML headers & HDR10 atoms, verifies full streaming SHA-256 integrity, and manages chunked uploads.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

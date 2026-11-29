@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalTmxAccent
@@ -301,18 +302,23 @@ fun EnginePipelineVisualizer(
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = if (isProcessing) "ENGINE ACTIVE • $stageLabel" else "PIPELINE STANDBY • $stageLabel",
                     style = MaterialTheme.typography.labelMedium,
-                    color = accent.glow
+                    color = accent.glow,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "$fpsLabel • $mbpsLabel",
                     style = MaterialTheme.typography.labelMedium,
-                    color = SpecularWhite
+                    color = SpecularWhite,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 

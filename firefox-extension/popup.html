@@ -30,19 +30,24 @@
       <!-- DASHBOARD -->
       <section class="panel active" id="panel-dashboard">
         <div class="glass-card">
-          <h2>Bridge Telemetry</h2>
+          <div class="card-head-row">
+            <h2>Bridge Telemetry</h2>
+            <span class="score-pill" id="readinessPill">Score: —</span>
+          </div>
           <div class="kv-grid">
             <div class="kv-item"><span>Bridge Status</span><strong id="dashBridgeStatus">Connected</strong></div>
-            <div class="kv-item"><span>TikTok Page</span><strong id="dashTikTokPage">Scanning tab...</strong></div>
+            <div class="kv-item"><span>TikTok Tab</span><strong id="dashTikTokPage">Scanning tab...</strong></div>
+            <div class="kv-item"><span>Firefox Mode</span><strong id="dashDesktopMode">Checking UA...</strong></div>
             <div class="kv-item"><span>Selected File</span><strong id="dashSelectedFile">None</strong></div>
             <div class="kv-item"><span>Prep Status</span><strong id="dashPrepStatus">Awaiting Media</strong></div>
             <div class="kv-item"><span>Byte Integrity</span><strong id="dashIntegrity">Unverified</strong></div>
-            <div class="kv-item"><span>Server Note</span><strong>Transcoding cannot be disabled</strong></div>
           </div>
           <div class="action-row">
-            <button class="btn-primary" id="btnQuickPick">Select Original Video</button>
+            <button class="btn-primary" id="btnQuickPick">Select Video</button>
+            <button class="btn-secondary" id="btnOpenStudio">Open TikTok Studio</button>
             <button class="btn-secondary" id="btnInspectPublished">Inspect Page Video</button>
           </div>
+          <ul class="diag-list compact-list" id="readinessChecklist"></ul>
         </div>
 
         <div class="glass-card">
@@ -63,44 +68,62 @@
               </tbody>
             </table>
           </div>
+          <p class="hint" id="publishedTelemetryNote">Stage D measures active &lt;video&gt; playback properties when inspecting a TikTok tab.</p>
         </div>
       </section>
 
       <!-- QUALITY INSPECTOR -->
       <section class="panel" id="panel-inspector">
         <div class="glass-card">
-          <h2>Binary Header &amp; Metadata Inspector</h2>
-          <p class="hint">Reads ISOBMFF/EBML headers directly in local memory without modifying or re-encoding the file.</p>
+          <h2>Deep Binary Header &amp; Atom Inspector</h2>
+          <p class="hint">Parses ISOBMFF boxes (ftyp, mvhd, tkhd, stts, stss, stsd, hvcC, avcC, dvcC, colr, clli, mdcv) and EBML headers in local memory without modifying bytes.</p>
           <div class="kv-grid" id="inspectorGrid">
             <div class="kv-item"><span>File Size</span><strong id="inspSize">—</strong></div>
-            <div class="kv-item"><span>Container</span><strong id="inspContainer">—</strong></div>
+            <div class="kv-item"><span>Container / Brand</span><strong id="inspContainer">—</strong></div>
             <div class="kv-item"><span>Resolution</span><strong id="inspResolution">—</strong></div>
-            <div class="kv-item"><span>Frame Rate</span><strong id="inspFps">—</strong></div>
+            <div class="kv-item"><span>Frame Rate / GOP</span><strong id="inspFps">—</strong></div>
             <div class="kv-item"><span>Video Codec</span><strong id="inspVideoCodec">—</strong></div>
-            <div class="kv-item"><span>Audio Codec</span><strong id="inspAudioCodec">—</strong></div>
-            <div class="kv-item"><span>Video Bitrate</span><strong id="inspVideoBitrate">—</strong></div>
-            <div class="kv-item"><span>Audio Bitrate</span><strong id="inspAudioBitrate">—</strong></div>
+            <div class="kv-item"><span>Profile / Bit Depth</span><strong id="inspProfile">—</strong></div>
+            <div class="kv-item"><span>Audio Stream</span><strong id="inspAudioCodec">—</strong></div>
+            <div class="kv-item"><span>Bitrate (V / A)</span><strong id="inspVideoBitrate">—</strong></div>
             <div class="kv-item"><span>Color Space</span><strong id="inspColorSpace">—</strong></div>
-            <div class="kv-item"><span>HDR Metadata</span><strong id="inspHdr">—</strong></div>
+            <div class="kv-item"><span>HDR / Dolby Vision</span><strong id="inspHdr">—</strong></div>
+            <div class="kv-item"><span>MaxCLL / MaxFALL</span><strong id="inspClli">—</strong></div>
+            <div class="kv-item"><span>Duration</span><strong id="inspDuration">—</strong></div>
           </div>
           <div class="hash-box">
             <span>Immutable SHA-256 Digest</span>
             <code id="inspSha256">Not computed yet</code>
           </div>
+          <details class="atom-details">
+            <summary>Container Atom Tree &amp; 64-Byte Binary Header Hex</summary>
+            <pre class="atom-pre" id="inspAtomTree">No file inspected yet.</pre>
+            <pre class="atom-pre" id="inspHexDump"></pre>
+          </details>
         </div>
 
         <div class="glass-card">
           <h2>Compatibility Diagnostics</h2>
           <ul class="diag-list" id="diagnosticsList">
-            <li class="diag-info">Select an original video to evaluate codec, FPS, HDR, and file-size diagnostics.</li>
+            <li class="diag-info">Select an original video to evaluate codec, FPS, GOP, HDR, and file-size diagnostics.</li>
           </ul>
+        </div>
+
+        <div class="glass-card">
+          <h2>Verify Android Handoff Manifest (tmx-handoff-v2)</h2>
+          <p class="hint">Paste the JSON copied from TMXManager Android to verify exact SHA-256 and byte-length continuity before uploading.</p>
+          <textarea id="handoffJsonInput" class="glass-input" rows="3" placeholder='{"bridgeProtocol":"tmx-handoff-v2", ...}'></textarea>
+          <div class="action-row">
+            <button class="btn-secondary" id="btnVerifyHandoff">Verify Android Manifest</button>
+          </div>
+          <p class="status-log" id="handoffVerifyResult">Awaiting Android handoff JSON.</p>
         </div>
       </section>
 
       <!-- UPLOAD MANAGER -->
       <section class="panel" id="panel-upload">
         <div class="glass-card">
-          <h2>Immutable Upload Preparation</h2>
+          <h2>Immutable Upload &amp; Chunk Transfer</h2>
           <input type="file" id="videoFileInput" accept="video/*,.mp4,.mov,.mkv,.webm" hidden />
           <div class="drop-zone" id="dropZone">
             <div class="pulse-ring"></div>
@@ -108,7 +131,24 @@
             <span id="uploadFileMeta">Original bytes locked • Zero local recompression</span>
           </div>
 
-          <label class="field-label" for="uploadEndpointInput">
+          <div class="kv-grid">
+            <div class="kv-item">
+              <span>Chunk Size (TikTok API)</span>
+              <select id="uploadChunkSizeMb" class="glass-input compact-select">
+                <option value="5">5 MB (Min)</option>
+                <option value="10" selected>10 MB (Default)</option>
+                <option value="16">16 MB</option>
+                <option value="32">32 MB</option>
+                <option value="64">64 MB (Max)</option>
+              </select>
+            </div>
+            <div class="kv-item">
+              <span>Chunk Plan Summary</span>
+              <strong id="uploadPlanSummary">Select a file first</strong>
+            </div>
+          </div>
+
+          <label class="field-label" for="uploadEndpointInput" style="margin-top: 8px;">
             Optional TikTok Content Posting API Upload URL (HTTPS)
           </label>
           <input
@@ -128,11 +168,30 @@
           </div>
 
           <div class="action-row">
-            <button class="btn-primary" id="btnVerifyChunkPlan">Verify Chunk Plan</button>
-            <button class="btn-secondary" id="btnStartChunkUpload">Run Chunked Transfer</button>
-            <button class="btn-danger" id="btnCancelUpload" disabled>Cancel</button>
+            <button class="btn-primary" id="btnVerifyChunkPlan">Verify Chunks</button>
+            <button class="btn-secondary" id="btnStartChunkUpload">Run Transfer</button>
+            <button class="btn-danger" id="btnCancelUpload" disabled>Pause</button>
           </div>
           <p class="status-log" id="uploadStatusLog">Ready. Original file remains read-only in local browser memory.</p>
+
+          <details class="atom-details" id="chunkLedgerDetails">
+            <summary>Per-Chunk Transfer Ledger</summary>
+            <div class="table-wrap">
+              <table class="compare-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Content-Range</th>
+                    <th>Status</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody id="chunkLedgerBody">
+                  <tr><td colspan="4" class="muted">No chunks transferred yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -159,6 +218,10 @@
           <label class="toggle-row">
             <span>Enable detailed diagnostics</span>
             <input type="checkbox" id="setDetailedDiag" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Show on-page TikTok HQ Guard HUD</span>
+            <input type="checkbox" id="setShowPageHud" checked />
           </label>
           <div class="theme-row">
             <span>Liquid Glass Theme</span>

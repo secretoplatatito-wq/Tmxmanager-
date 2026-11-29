@@ -1,6 +1,6 @@
 /**
- * TMX TikTok HQ Bridge — Core Media Inspection, Integrity & Upload Planning Engine
- * Works both in Firefox WebExtension (browser/WebCrypto) and Node.js test environments.
+ * TMX TikTok HQ Bridge — Core Media Inspection, Integrity, Readiness Audit & Upload Planning Engine
+ * Works in Firefox WebExtension (Desktop 140+ / Android 142+) and Node.js test environments.
  */
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -9,6 +9,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   disableUnnecessaryRecompression: true,
   warnBeforeConversion: true,
   detailedDiagnostics: true,
+  showPageGuardHud: true,
+  preferredChunkSizeMb: 10,
   themeAccent: 'obsidian-violet' // 'obsidian-violet' | 'midnight-plum' | 'neon-amethyst'
 });
 
@@ -23,33 +25,138 @@ export const TIKTOK_GUIDELINES = Object.freeze({
     'TikTok performs server-side transcoding after upload. This bridge preserves exact original bytes locally and during transfer; it does not claim to disable TikTok server-side processing.'
 });
 
-/**
- * Compute SHA-256 hex digest using Web Crypto API (works in Firefox + Node >= 19).
- */
-export async function computeSha256Hex(arrayBuffer) {
-  const cryptoObj = globalThis.crypto;
-  if (!cryptoObj?.subtle) {
-    throw new Error('Web Crypto subtle.digest is unavailable in this environment.');
+export class Sha256Stream {
+  constructor() {
+    this._h = new Uint32Array([
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ]);
+    this._buf = new Uint8Array(64);
+    this._bufLen = 0;
+    this._totalBytes = 0;
+    this._w = new Uint32Array(64);
   }
-  const digest = await cryptoObj.subtle.digest('SHA-256', arrayBuffer);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+
+  update(input) {
+    const data = input instanceof Uint8Array ? input : new Uint8Array(input);
+    this._totalBytes += data.length;
+    let offset = 0;
+    if (this._bufLen > 0) {
+      const take = Math.min(64 - this._bufLen, data.length);
+      this._buf.set(data.subarray(0, take), this._bufLen);
+      this._bufLen += take;
+      offset += take;
+      if (this._bufLen === 64) {
+        this._compressBlock(this._buf, 0);
+        this._bufLen = 0;
+      }
+    }
+    while (offset + 64 <= data.length) {
+      this._compressBlock(data, offset);
+      offset += 64;
+    }
+    if (offset < data.length) {
+      const rem = data.length - offset;
+      this._buf.set(data.subarray(offset), 0);
+      this._bufLen = rem;
+    }
+    return this;
+  }
+
+  digestHex() {
+    const pad = new Uint8Array(this._bufLen < 56 ? 64 : 128);
+    pad.set(this._buf.subarray(0, this._bufLen), 0);
+    pad[this._bufLen] = 0x80;
+    const bitLen = BigInt(this._totalBytes) * 8n;
+    const view = new DataView(pad.buffer);
+    view.setUint32(pad.length - 8, Number((bitLen >> 32n) & 0xffffffffn), false);
+    view.setUint32(pad.length - 4, Number(bitLen & 0xffffffffn), false);
+    this._compressBlock(pad, 0);
+    if (pad.length === 128) this._compressBlock(pad, 64);
+
+    return Array.from(this._h)
+      .map((v) => v.toString(16).padStart(8, '0'))
+      .join('');
+  }
+
+  _compressBlock(block, offset) {
+    const w = this._w;
+    for (let i = 0; i < 16; i++) {
+      const idx = offset + i * 4;
+      w[i] = ((block[idx] << 24) | (block[idx + 1] << 16) | (block[idx + 2] << 8) | block[idx + 3]) >>> 0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+      const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let [a, b, c, d, e, f, g, h] = this._h;
+    for (let i = 0; i < 64; i++) {
+      const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+      const ch = ((e & f) ^ ((~e) & g)) >>> 0;
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const temp2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    this._h[0] = (this._h[0] + a) >>> 0;
+    this._h[1] = (this._h[1] + b) >>> 0;
+    this._h[2] = (this._h[2] + c) >>> 0;
+    this._h[3] = (this._h[3] + d) >>> 0;
+    this._h[4] = (this._h[4] + e) >>> 0;
+    this._h[5] = (this._h[5] + f) >>> 0;
+    this._h[6] = (this._h[6] + g) >>> 0;
+    this._h[7] = (this._h[7] + h) >>> 0;
+  }
 }
 
-/**
- * Compute SHA-256 incrementally for large Blob/File objects without loading everything at once
- * when File.slice() is used (hashes chunked sample + full if <= 256MB, or sequential SHA-256 via arrayBuffer).
- */
-export async function computeFileIntegrity(file) {
+function rotr(x, n) {
+  return ((x >>> n) | (x << (32 - n))) >>> 0;
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]);
+
+export async function computeSha256Hex(arrayBuffer) {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj?.subtle) {
+    const digest = await cryptoObj.subtle.digest('SHA-256', arrayBuffer);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return new Sha256Stream().update(arrayBuffer).digestHex();
+}
+
+export async function computeFileIntegrity(file, options = {}) {
   if (!file) throw new Error('No file provided for integrity hashing.');
+  const { onProgress = () => {}, signal = null, chunkSizeBytes = 4 * 1024 * 1024 } = options;
   const size = file.size ?? 0;
-  // For files <= 256 MB, hash full binary content directly via Web Crypto.
-  // For massive multi-GB files in constrained browser memory, compute deterministic multi-slice fingerprint + warn.
-  const MAX_DIRECT_HASH_BYTES = 256 * 1024 * 1024;
-  if (size <= MAX_DIRECT_HASH_BYTES) {
+
+  if (size <= 32 * 1024 * 1024 && !signal?.aborted && globalThis.crypto?.subtle) {
     const buf = await file.arrayBuffer();
+    if (signal?.aborted) throw new Error('Hashing aborted by user.');
     const sha256 = await computeSha256Hex(buf);
+    onProgress({ processedBytes: size, totalBytes: size, percent: 100 });
     return {
       sha256,
       mode: 'full-file-sha256',
@@ -58,26 +165,54 @@ export async function computeFileIntegrity(file) {
     };
   }
 
-  // Deterministic sampled SHA-256 over head (4MB) + middle (4MB) + tail (4MB) + exact byte length
-  const sliceLen = 4 * 1024 * 1024;
-  const head = await file.slice(0, sliceLen).arrayBuffer();
-  const midStart = Math.max(0, Math.floor(size / 2) - Math.floor(sliceLen / 2));
-  const mid = await file.slice(midStart, midStart + sliceLen).arrayBuffer();
-  const tail = await file.slice(Math.max(0, size - sliceLen), size).arrayBuffer();
+  const hasher = new Sha256Stream();
+  let offset = 0;
+  while (offset < size) {
+    if (signal?.aborted) {
+      throw new Error(`Hashing aborted at ${offset}/${size} bytes.`);
+    }
+    const end = Math.min(size, offset + chunkSizeBytes);
+    const sliceBuf = await file.slice(offset, end).arrayBuffer();
+    hasher.update(sliceBuf);
+    offset = end;
+    const pct = size > 0 ? Math.round((offset / size) * 100) : 100;
+    onProgress({ processedBytes: offset, totalBytes: size, percent: pct });
+  }
 
-  const metaBytes = new TextEncoder().encode(`TMX_SIZE:${size}`);
-  const combined = new Uint8Array(head.byteLength + mid.byteLength + tail.byteLength + metaBytes.byteLength);
-  combined.set(new Uint8Array(head), 0);
-  combined.set(new Uint8Array(mid), head.byteLength);
-  combined.set(new Uint8Array(tail), head.byteLength + mid.byteLength);
-  combined.set(metaBytes, head.byteLength + mid.byteLength + tail.byteLength);
-
-  const sha256 = await computeSha256Hex(combined.buffer);
   return {
-    sha256,
-    mode: 'large-file-multi-slice-sha256',
+    sha256: hasher.digestHex(),
+    mode: 'streaming-full-sha256',
     byteLength: size,
-    verifiedFullBytes: false
+    verifiedFullBytes: true
+  };
+}
+
+export function verifyAndroidPairingManifest(jsonText, currentMeta, currentIntegrity) {
+  if (!jsonText || typeof jsonText !== 'string') {
+    throw new Error('Paste or load a TMX handoff pairing JSON manifest.');
+  }
+  const parsed = JSON.parse(jsonText);
+  if (parsed.bridgeProtocol !== 'tmx-handoff-v2') {
+    throw new Error('Unsupported handoff protocol (expected tmx-handoff-v2).');
+  }
+  if (!currentIntegrity?.sha256) {
+    return {
+      matched: false,
+      summary: `Handoff expects ${parsed.fileName} (${formatBytes(parsed.byteLength || 0)}). Select the matching file in the bridge first.`,
+      manifest: parsed
+    };
+  }
+  const shaMatch = parsed.sha256?.toLowerCase() === currentIntegrity.sha256.toLowerCase();
+  const sizeMatch = Number(parsed.byteLength) === Number(currentIntegrity.byteLength);
+  const matched = shaMatch && sizeMatch;
+  return {
+    matched,
+    shaMatch,
+    sizeMatch,
+    manifest: parsed,
+    summary: matched
+      ? `VERIFIED HANDOFF MATCH: ${currentMeta?.fileName || parsed.fileName} matches Android SHA-256 (${parsed.sha256.slice(0, 14)}...) and exact byte length (${parsed.byteLength} B).`
+      : `MISMATCH DETECTED: ${!shaMatch ? 'SHA-256 differs' : ''} ${!sizeMatch ? 'Byte size differs' : ''}`.trim()
   };
 }
 
@@ -96,8 +231,22 @@ function readUint64(view, offset) {
   return hi * 4294967296 + lo;
 }
 
+export function formatHeaderHexPreview(bytes, maxBytes = 64) {
+  const len = Math.min(bytes.byteLength, maxBytes);
+  const lines = [];
+  for (let i = 0; i < len; i += 16) {
+    const chunk = bytes.slice(i, Math.min(len, i + 16));
+    const hex = Array.from(chunk).map((b) => b.toString(16).padStart(2, '0')).join(' ');
+    const ascii = Array.from(chunk)
+      .map((b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : '.'))
+      .join('');
+    lines.push(`${i.toString(16).padStart(4, '0')}: ${hex.padEnd(47, ' ')}  |${ascii}|`);
+  }
+  return lines.join('\n');
+}
+
 /**
- * Parses binary container headers (ISOBMFF MP4/MOV or EBML WebM/MKV).
+ * Parses binary container headers (ISOBMFF MP4/MOV or EBML WebM/MKV) deeply.
  * Never fabricates missing fields: unavailable measurements remain null.
  */
 export function inspectBinaryMediaHeader(arrayBuffer, fileName = '', mimeType = '', totalFileSize = null) {
@@ -111,19 +260,32 @@ export function inspectBinaryMediaHeader(arrayBuffer, fileName = '', mimeType = 
     fileSizeBytes: actualSize,
     containerFormat: null,
     majorBrand: null,
+    compatibleBrands: [],
     durationSeconds: null,
     width: null,
     height: null,
     fps: null,
     videoCodec: null,
+    videoProfile: null,
+    bitDepth: null,
+    chromaSubsampling: null,
     audioCodec: null,
+    audioSampleRateHz: null,
+    audioChannels: null,
     videoBitrateBps: null,
     audioBitrateBps: null,
+    estimatedContainerBitrateBps: null,
     colorSpace: null,
     hdrMetadata: null,
     dolbyVisionDetected: false,
+    dolbyVisionProfile: null,
     maxCllNits: null,
     maxFallNits: null,
+    keyframeCount: null,
+    totalVideoFrames: null,
+    avgGopFrames: null,
+    atomTree: [],
+    headerHexPreview: bytes.byteLength > 0 ? formatHeaderHexPreview(bytes, 64) : null,
     unavailableFields: []
   };
 
@@ -135,27 +297,25 @@ export function inspectBinaryMediaHeader(arrayBuffer, fileName = '', mimeType = 
 
   // Check EBML header (WebM / MKV): 0x1A 0x45 0xDF 0xA3
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
-    const headerAscii = readAscii(view, 0, Math.min(bytes.byteLength, 256));
-    result.containerFormat = headerAscii.includes('webm') ? 'WebM (EBML)' : 'Matroska / MKV (EBML)';
-    if (headerAscii.includes('V_AV1')) result.videoCodec = 'AV1';
-    else if (headerAscii.includes('V_VP9')) result.videoCodec = 'VP9';
-    else if (headerAscii.includes('V_MPEGH/ISO/HEVC')) result.videoCodec = 'H.265 / HEVC';
-    else if (headerAscii.includes('V_MPEG4/ISO/AVC')) result.videoCodec = 'H.264 / AVC';
-    if (headerAscii.includes('A_OPUS')) result.audioCodec = 'Opus';
-    else if (headerAscii.includes('A_AAC')) result.audioCodec = 'AAC';
+    parseEbmlHeader(bytes, view, result);
+    if (result.durationSeconds && result.durationSeconds > 0 && actualSize > 0 && !result.videoBitrateBps) {
+      result.estimatedContainerBitrateBps = Math.round((actualSize * 8) / result.durationSeconds);
+    }
     finalizeUnavailableFields(result);
     return result;
   }
 
   // Check ISOBMFF (MP4 / MOV) boxes
   const firstType = readAscii(view, 4, 4);
-  if (firstType === 'ftyp' || firstType === 'moov' || firstType === 'mdat' || firstType === 'free') {
-    parseIsobmffBoxes(view, 0, view.byteLength, result);
+  if (['ftyp', 'moov', 'mdat', 'free', 'wide', 'skip', 'moof'].includes(firstType)) {
+    parseIsobmffBoxes(view, 0, view.byteLength, result, {}, 0);
     if (!result.containerFormat) {
       result.containerFormat = fileName.toLowerCase().endsWith('.mov') ? 'QuickTime / MOV' : 'MP4 (ISOBMFF)';
     }
+    if (result.totalVideoFrames && result.keyframeCount && result.keyframeCount > 0) {
+      result.avgGopFrames = Number((result.totalVideoFrames / result.keyframeCount).toFixed(1));
+    }
     if (result.durationSeconds && result.durationSeconds > 0 && actualSize > 0 && !result.videoBitrateBps) {
-      // Estimated overall container bitrate only when duration is present in mvhd
       result.estimatedContainerBitrateBps = Math.round((actualSize * 8) / result.durationSeconds);
     }
     finalizeUnavailableFields(result);
@@ -167,7 +327,55 @@ export function inspectBinaryMediaHeader(arrayBuffer, fileName = '', mimeType = 
   return result;
 }
 
-function parseIsobmffBoxes(view, start, end, result, context = {}) {
+function parseEbmlHeader(bytes, view, result) {
+  const scanLen = Math.min(bytes.byteLength, 8192);
+  const headerAscii = readAscii(view, 0, scanLen);
+  result.containerFormat = headerAscii.includes('webm') ? 'WebM (EBML)' : 'Matroska / MKV (EBML)';
+  result.atomTree.push({ type: 'EBML', offset: 0, size: bytes.byteLength, depth: 0 });
+
+  if (headerAscii.includes('V_AV1')) result.videoCodec = 'AV1';
+  else if (headerAscii.includes('V_VP9')) result.videoCodec = 'VP9';
+  else if (headerAscii.includes('V_VP8')) result.videoCodec = 'VP8';
+  else if (headerAscii.includes('V_MPEGH/ISO/HEVC')) result.videoCodec = 'H.265 / HEVC';
+  else if (headerAscii.includes('V_MPEG4/ISO/AVC')) result.videoCodec = 'H.264 / AVC';
+
+  if (headerAscii.includes('A_OPUS')) result.audioCodec = 'Opus';
+  else if (headerAscii.includes('A_VORBIS')) result.audioCodec = 'Vorbis';
+  else if (headerAscii.includes('A_AAC')) result.audioCodec = 'AAC';
+
+  // Scan top-level EBML Segment/Tracks elements via simple VINT tag matching where present
+  for (let i = 0; i + 4 < scanLen; i++) {
+    // PixelWidth (0xB0) + small VINT length (0x82 = 2 bytes)
+    if (bytes[i] === 0xb0 && bytes[i + 1] === 0x82 && i + 4 <= scanLen) {
+      const w = view.getUint16(i + 2, false);
+      if (w >= 64 && w <= 8192 && !result.width) result.width = w;
+    }
+    // PixelHeight (0xBA) + small VINT length (0x82 = 2 bytes)
+    if (bytes[i] === 0xba && bytes[i + 1] === 0x82 && i + 4 <= scanLen) {
+      const h = view.getUint16(i + 2, false);
+      if (h >= 64 && h <= 8192 && !result.height) result.height = h;
+    }
+    // BitsPerChannel (0x55 0xB2) + 0x81 + 1 byte
+    if (bytes[i] === 0x55 && bytes[i + 1] === 0xb2 && bytes[i + 2] === 0x81 && i + 4 <= scanLen) {
+      const bits = bytes[i + 3];
+      if (bits === 8 || bits === 10 || bits === 12) result.bitDepth = bits;
+    }
+    // TransferCharacteristics (0x55 0xBA) + 0x81 + 1 byte
+    if (bytes[i] === 0x55 && bytes[i + 1] === 0xba && bytes[i + 2] === 0x81 && i + 4 <= scanLen) {
+      const tr = bytes[i + 3];
+      if (tr === 16) result.hdrMetadata = 'HDR10 / SMPTE ST 2084 (PQ)';
+      else if (tr === 18) result.hdrMetadata = 'HLG / ARIB STD-B67';
+    }
+    // Primaries (0x55 0xBB) + 0x81 + 1 byte
+    if (bytes[i] === 0x55 && bytes[i + 1] === 0xbb && bytes[i + 2] === 0x81 && i + 4 <= scanLen) {
+      const p = bytes[i + 3];
+      if (p === 9) result.colorSpace = 'BT.2020';
+      else if (p === 1) result.colorSpace = 'BT.709';
+    }
+  }
+}
+
+function parseIsobmffBoxes(view, start, end, result, context = {}, depth = 0) {
   let offset = start;
   const CONTAINER_BOXES = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'udta', 'meta']);
 
@@ -183,10 +391,13 @@ function parseIsobmffBoxes(view, start, end, result, context = {}) {
       size = end - offset;
     }
 
+    if (result.atomTree.length < 120 && /^[a-zA-Z0-9 ._-]{4}$/.test(type)) {
+      result.atomTree.push({ type, offset, size, depth });
+    }
+
     if (size < headerSize || offset + size > end) {
-      // Allow partial header reads if box extends beyond buffered slice
       if (CONTAINER_BOXES.has(type)) {
-        parseIsobmffBoxes(view, offset + headerSize, end, result, context);
+        parseIsobmffBoxes(view, offset + headerSize, end, result, context, depth + 1);
       }
       break;
     }
@@ -198,6 +409,12 @@ function parseIsobmffBoxes(view, start, end, result, context = {}) {
       const brand = readAscii(view, bodyStart, 4).trim();
       result.majorBrand = brand;
       result.containerFormat = brand === 'qt' ? 'QuickTime / MOV (qt)' : `MP4 (${brand})`;
+      const brands = [];
+      for (let bOff = bodyStart + 8; bOff + 4 <= bodyEnd && brands.length < 10; bOff += 4) {
+        const b = readAscii(view, bOff, 4).trim();
+        if (b) brands.push(b);
+      }
+      result.compatibleBrands = brands;
     } else if (type === 'mvhd' && bodyStart + 20 <= bodyEnd) {
       const version = view.getUint8(bodyStart);
       if (version === 0 && bodyStart + 20 <= bodyEnd) {
@@ -232,13 +449,29 @@ function parseIsobmffBoxes(view, start, end, result, context = {}) {
     } else if (type === 'stts' && bodyStart + 16 <= bodyEnd && context.handlerType === 'vide') {
       const entryCount = view.getUint32(bodyStart + 4, false);
       if (entryCount > 0 && context.mediaTimescale > 0) {
-        const sampleDelta = view.getUint32(bodyStart + 12, false);
-        if (sampleDelta > 0) {
-          result.fps = Number((context.mediaTimescale / sampleDelta).toFixed(2));
+        let totalSamples = 0;
+        let totalDelta = 0;
+        for (let e = 0; e < entryCount && bodyStart + 8 + (e + 1) * 8 <= bodyEnd; e++) {
+          const count = view.getUint32(bodyStart + 8 + e * 8, false);
+          const delta = view.getUint32(bodyStart + 12 + e * 8, false);
+          totalSamples += count;
+          totalDelta += count * delta;
+        }
+        if (totalSamples > 0) {
+          result.totalVideoFrames = totalSamples;
+        }
+        if (totalDelta > 0 && totalSamples > 0) {
+          const avgDelta = totalDelta / totalSamples;
+          result.fps = Number((context.mediaTimescale / avgDelta).toFixed(2));
         }
       }
+    } else if (type === 'stss' && bodyStart + 8 <= bodyEnd && context.handlerType === 'vide') {
+      const keyCount = view.getUint32(bodyStart + 4, false);
+      if (keyCount > 0) {
+        result.keyframeCount = keyCount;
+      }
     } else if (type === 'stsd' && bodyStart + 16 <= bodyEnd) {
-      parseStsdEntries(view, bodyStart + 8, bodyEnd, result);
+      parseStsdEntries(view, bodyStart + 8, bodyEnd, result, context, depth + 1);
     } else if (type === 'colr' && bodyStart + 4 <= bodyEnd) {
       const colorType = readAscii(view, bodyStart, 4);
       if ((colorType === 'nclx' || colorType === 'nclc') && bodyStart + 10 <= bodyEnd) {
@@ -258,16 +491,37 @@ function parseIsobmffBoxes(view, start, end, result, context = {}) {
       const maxLumNits = Math.round(maxLumRaw / 10000);
       if (!result.maxCllNits && maxLumNits > 0) result.maxCllNits = maxLumNits;
       if (!result.hdrMetadata) result.hdrMetadata = `SMPTE ST 2086 Mastering Display (${maxLumNits} nits)`;
-    } else if (type === 'dvcC' || type === 'dvvC' || type === 'dvwC') {
+    } else if ((type === 'dvcC' || type === 'dvvC' || type === 'dvwC') && bodyStart + 4 <= bodyEnd) {
       result.dolbyVisionDetected = true;
+      const dvMajor = view.getUint8(bodyStart);
+      const dvMinor = view.getUint8(bodyStart + 1);
+      const b2 = view.getUint8(bodyStart + 2);
+      const dvProfile = (b2 >>> 1) & 0x7f;
+      const dvLevel = ((b2 & 0x01) << 5) | ((view.getUint8(bodyStart + 3) >>> 3) & 0x1f);
+      result.dolbyVisionProfile = `Profile ${dvProfile} L${dvLevel} (v${dvMajor}.${dvMinor})`;
       result.hdrMetadata = result.hdrMetadata
-        ? `${result.hdrMetadata} + Dolby Vision (${type})`
-        : `Dolby Vision (${type})`;
+        ? `${result.hdrMetadata} + Dolby Vision (${result.dolbyVisionProfile})`
+        : `Dolby Vision (${result.dolbyVisionProfile})`;
+    } else if (type === 'hvcC' && bodyStart + 22 <= bodyEnd) {
+      parseHvccBox(view, bodyStart, bodyEnd, result);
+    } else if (type === 'avcC' && bodyStart + 4 <= bodyEnd) {
+      parseAvccBox(view, bodyStart, bodyEnd, result);
+    } else if (type === 'av1C' && bodyStart + 4 <= bodyEnd) {
+      parseAv1cBox(view, bodyStart, bodyEnd, result);
+    } else if (type === 'btrt' && bodyStart + 12 <= bodyEnd) {
+      const avgBitrate = view.getUint32(bodyStart + 8, false);
+      if (avgBitrate > 0) {
+        if (context.handlerType === 'soun') {
+          if (!result.audioBitrateBps) result.audioBitrateBps = avgBitrate;
+        } else if (!result.videoBitrateBps) {
+          result.videoBitrateBps = avgBitrate;
+        }
+      }
     } else if (CONTAINER_BOXES.has(type)) {
       const nextContext = type === 'trak' ? {} : context;
       const innerStart = type === 'meta' ? bodyStart + 4 : bodyStart;
       if (innerStart < bodyEnd) {
-        parseIsobmffBoxes(view, innerStart, bodyEnd, result, nextContext);
+        parseIsobmffBoxes(view, innerStart, bodyEnd, result, nextContext, depth + 1);
       }
     }
 
@@ -275,12 +529,66 @@ function parseIsobmffBoxes(view, start, end, result, context = {}) {
   }
 }
 
-function parseStsdEntries(view, start, end, result) {
+function parseHvccBox(view, bodyStart, bodyEnd, result) {
+  if (bodyStart + 22 > bodyEnd) return;
+  const profileByte = view.getUint8(bodyStart + 1);
+  const profileIdc = profileByte & 0x1f;
+  const tierFlag = (profileByte & 0x20) !== 0 ? 'High' : 'Main';
+  const levelIdc = view.getUint8(bodyStart + 12);
+  const chromaIdc = view.getUint8(bodyStart + 16) & 0x03;
+  const bitDepthLuma = (view.getUint8(bodyStart + 17) & 0x07) + 8;
+
+  const profileName =
+    profileIdc === 1 ? 'Main' : profileIdc === 2 ? 'Main 10' : profileIdc === 3 ? 'Main Still' : `Profile ${profileIdc}`;
+  const chromaName = chromaIdc === 1 ? '4:2:0' : chromaIdc === 2 ? '4:2:2' : chromaIdc === 3 ? '4:4:4' : 'Monochrome';
+  result.videoProfile = `${profileName} (${tierFlag} Tier L${(levelIdc / 30).toFixed(1)})`;
+  result.bitDepth = bitDepthLuma;
+  result.chromaSubsampling = chromaName;
+}
+
+function parseAvccBox(view, bodyStart, bodyEnd, result) {
+  if (bodyStart + 4 > bodyEnd) return;
+  const profileIdc = view.getUint8(bodyStart + 1);
+  const levelIdc = view.getUint8(bodyStart + 3);
+  const profileMap = {
+    66: 'Baseline',
+    77: 'Main',
+    88: 'Extended',
+    100: 'High',
+    110: 'High 10',
+    122: 'High 4:2:2',
+    244: 'High 4:4:4'
+  };
+  const name = profileMap[profileIdc] || `Profile ${profileIdc}`;
+  result.videoProfile = `${name} L${(levelIdc / 10).toFixed(1)}`;
+  result.bitDepth = profileIdc === 110 ? 10 : 8;
+  result.chromaSubsampling = profileIdc === 122 ? '4:2:2' : profileIdc === 244 ? '4:4:4' : '4:2:0';
+}
+
+function parseAv1cBox(view, bodyStart, bodyEnd, result) {
+  if (bodyStart + 4 > bodyEnd) return;
+  const b1 = view.getUint8(bodyStart + 1);
+  const b2 = view.getUint8(bodyStart + 2);
+  const seqProfile = (b1 >>> 5) & 0x07;
+  const seqLevelIdx = b1 & 0x1f;
+  const highBitDepth = (b2 & 0x40) !== 0;
+  const twelveBit = (b2 & 0x20) !== 0;
+  const profileName = seqProfile === 0 ? 'Main' : seqProfile === 1 ? 'High' : 'Professional';
+  result.videoProfile = `${profileName} (LevelIdx ${seqLevelIdx})`;
+  result.bitDepth = twelveBit ? 12 : highBitDepth ? 10 : 8;
+  result.chromaSubsampling = seqProfile === 1 ? '4:4:4' : '4:2:0';
+}
+
+function parseStsdEntries(view, start, end, result, context = {}, depth = 0) {
   let offset = start;
   while (offset + 8 <= end) {
     const entrySize = view.getUint32(offset, false);
     const entryType = readAscii(view, offset + 4, 4);
     if (entrySize < 8 || offset + entrySize > end) break;
+
+    if (result.atomTree.length < 120) {
+      result.atomTree.push({ type: entryType, offset, size: entrySize, depth });
+    }
 
     if (entryType === 'avc1' || entryType === 'avc3') {
       result.videoCodec = 'H.264 / AVC';
@@ -301,22 +609,17 @@ function parseStsdEntries(view, start, end, result) {
       result.audioCodec = entryType.toUpperCase();
     }
 
-    // Visual sample entry has 78 bytes before child boxes (colr, btrt, dvcC, clli, mdcv)
     const isVideoEntry = ['avc1', 'avc3', 'hvc1', 'hev1', 'dvhe', 'dvh1', 'av01', 'vp09'].includes(entryType);
     if (isVideoEntry && offset + 86 <= offset + entrySize) {
       if (!result.width) result.width = view.getUint16(offset + 32, false);
       if (!result.height) result.height = view.getUint16(offset + 34, false);
-      parseIsobmffBoxes(view, offset + 86, offset + entrySize, result, { handlerType: 'vide' });
-    } else if (entryType === 'mp4a' && offset + 36 <= offset + entrySize) {
-      parseIsobmffBoxes(view, offset + 36, offset + entrySize, result, { handlerType: 'soun' });
-    }
-
-    // Bitrate box (btrt) inside sample entry
-    if (entryType === 'btrt' && offset + 20 <= offset + entrySize) {
-      const avgBitrate = view.getUint32(offset + 16, false);
-      if (avgBitrate > 0 && !result.videoBitrateBps) {
-        result.videoBitrateBps = avgBitrate;
-      }
+      parseIsobmffBoxes(view, offset + 86, offset + entrySize, result, { handlerType: 'vide' }, depth + 1);
+    } else if (['mp4a', 'Opus', 'ac-3', 'ec-3'].includes(entryType) && offset + 36 <= offset + entrySize) {
+      const channels = view.getUint16(offset + 24, false);
+      const sampleRate = view.getUint32(offset + 32, false) >>> 16;
+      if (channels > 0 && channels <= 16) result.audioChannels = channels;
+      if (sampleRate >= 8000 && sampleRate <= 192000) result.audioSampleRateHz = sampleRate;
+      parseIsobmffBoxes(view, offset + 36, offset + entrySize, result, { handlerType: 'soun' }, depth + 1);
     }
 
     offset += entrySize;
@@ -324,7 +627,7 @@ function parseStsdEntries(view, start, end, result) {
 }
 
 function describeColorNclx(primaries, transfer, matrix) {
-  const p = primaries === 9 ? 'BT.2020' : primaries === 1 ? 'BT.709' : `P${primaries}`;
+  const p = primaries === 9 ? 'BT.2020' : primaries === 1 ? 'BT.709' : primaries === 12 ? 'Display P3' : `P${primaries}`;
   const t = transfer === 16 ? 'PQ (ST 2084)' : transfer === 18 ? 'HLG' : transfer === 1 ? 'BT.709' : `T${transfer}`;
   return `${p} / ${t} (M${matrix})`;
 }
@@ -343,8 +646,75 @@ function finalizeUnavailableFields(result) {
 }
 
 /**
- * Generates pre-upload compatibility diagnostics distinguishing local preservation vs server behavior.
+ * Evaluates TikTok upload compatibility and ingestion readiness strictly from measured header metadata.
  */
+export function evaluateTikTokReadiness(metadata) {
+  if (!metadata) {
+    return { score: 0, tier: 'No Media', checks: [] };
+  }
+
+  let score = 100;
+  const checks = [];
+
+  const isMp4OrMov = metadata.containerFormat?.includes('MP4') || metadata.containerFormat?.includes('MOV');
+  if (isMp4OrMov) {
+    checks.push({ id: 'container', ok: true, detail: `Container ${metadata.containerFormat} supports direct TikTok ingestion.` });
+  } else {
+    score -= 20;
+    checks.push({ id: 'container', ok: false, detail: `Container ${metadata.containerFormat || 'Unknown'} may force wrapper remuxing.` });
+  }
+
+  const isH264OrHevc = metadata.videoCodec?.includes('H.264') || metadata.videoCodec?.includes('HEVC');
+  if (isH264OrHevc) {
+    checks.push({ id: 'codec', ok: true, detail: `${metadata.videoCodec}${metadata.videoProfile ? ` ${metadata.videoProfile}` : ''} is natively accepted.` });
+  } else {
+    score -= 25;
+    checks.push({ id: 'codec', ok: false, detail: `${metadata.videoCodec || 'Unknown codec'} typically triggers aggressive re-encoding.` });
+  }
+
+  if (metadata.fileSizeBytes <= TIKTOK_GUIDELINES.maxRecommendedFileBytes) {
+    checks.push({ id: 'size', ok: true, detail: `File size ${formatBytes(metadata.fileSizeBytes)} is within 4 GB limit.` });
+  } else {
+    score -= 40;
+    checks.push({ id: 'size', ok: false, detail: `File size ${formatBytes(metadata.fileSizeBytes)} exceeds 4 GB upload limit.` });
+  }
+
+  if (metadata.width && metadata.height) {
+    const ratio = metadata.width / metadata.height;
+    const isPortraitOrLandscape = Math.abs(ratio - 9 / 16) < 0.08 || Math.abs(ratio - 16 / 9) < 0.08;
+    checks.push({
+      id: 'aspect',
+      ok: isPortraitOrLandscape,
+      detail: isPortraitOrLandscape
+        ? `Resolution ${metadata.width}x${metadata.height} aligns with TikTok native 9:16 / 16:9 frame.`
+        : `Resolution ${metadata.width}x${metadata.height} has non-standard aspect ratio (${ratio.toFixed(2)}).`
+    });
+    if (!isPortraitOrLandscape) score -= 10;
+  }
+
+  if (metadata.fps && metadata.fps > 60) {
+    checks.push({
+      id: 'fps',
+      ok: true,
+      detail: `High frame rate (${metadata.fps} FPS) preserved locally; server feed output may normalize to 60 FPS.`
+    });
+  }
+
+  const vBps = metadata.videoBitrateBps ?? metadata.estimatedContainerBitrateBps;
+  if (vBps && vBps > 120_000_000) {
+    score -= 10;
+    checks.push({ id: 'bitrate', ok: false, detail: `Very high bitrate (${(vBps / 1e6).toFixed(1)} Mbps) increases server compression delta.` });
+  } else if (vBps) {
+    checks.push({ id: 'bitrate', ok: true, detail: `Measured bitrate ${(vBps / 1e6).toFixed(2)} Mbps is ready for transfer.` });
+  }
+
+  return {
+    score: Math.max(0, Math.min(100, score)),
+    tier: score >= 85 ? 'Optimal Upload Ready' : score >= 60 ? 'Compatible (Watch Notes)' : 'High Re-Encode Risk',
+    checks
+  };
+}
+
 export function buildDiagnostics(metadata, settings = DEFAULT_SETTINGS) {
   const diagnostics = [];
 
@@ -376,11 +746,19 @@ export function buildDiagnostics(metadata, settings = DEFAULT_SETTINGS) {
     });
   }
 
-  if (metadata.hdrMetadata || metadata.dolbyVisionDetected) {
+  if (metadata.bitDepth === 10 || metadata.hdrMetadata || metadata.dolbyVisionDetected) {
     diagnostics.push({
       level: 'info',
       code: 'HDR_METADATA_PRESENT',
-      message: `Detected ${metadata.hdrMetadata || 'Dolby Vision'}. Bridge preserves raw container atoms locally without SDR down-conversion.`
+      message: `Detected ${metadata.bitDepth ? `${metadata.bitDepth}-bit ` : ''}${metadata.hdrMetadata || 'Dolby Vision'}${metadata.maxCllNits ? ` (MaxCLL ${metadata.maxCllNits} nits)` : ''}. Bridge preserves raw container atoms locally without SDR down-conversion.`
+    });
+  }
+
+  if (metadata.avgGopFrames && metadata.avgGopFrames > 180) {
+    diagnostics.push({
+      level: 'warning',
+      code: 'LONG_GOP_INTERVAL',
+      message: `Average GOP length is ${metadata.avgGopFrames} frames (${metadata.keyframeCount} keyframes). Shorter 1-2s GOPs seek cleaner on TikTok.`
     });
   }
 
@@ -395,16 +773,11 @@ export function buildDiagnostics(metadata, settings = DEFAULT_SETTINGS) {
   return diagnostics;
 }
 
-/**
- * Builds deterministic sequential upload chunks with exact Content-Length & Content-Range headers
- * matching the TikTok Content Posting API specification.
- */
 export function planSequentialChunks(totalBytes, preferredChunkBytes = TIKTOK_GUIDELINES.defaultChunkSizeBytes) {
   if (!Number.isFinite(totalBytes) || totalBytes <= 0) {
     throw new Error('File size must be greater than 0 bytes.');
   }
 
-  // TikTok Content Posting API requires chunks between 5 MB and 64 MB, except when entire file <= 64 MB
   const chunkSize =
     totalBytes <= TIKTOK_GUIDELINES.maxChunkSizeBytes
       ? totalBytes
@@ -419,7 +792,6 @@ export function planSequentialChunks(totalBytes, preferredChunkBytes = TIKTOK_GU
 
   while (offset < totalBytes) {
     const remaining = totalBytes - offset;
-    // Merge small trailing remainder (< 5MB) into final chunk if total <= maxChunkSizeBytes, or keep sequential byte-accurate range
     const currentSize =
       remaining < TIKTOK_GUIDELINES.minChunkSizeBytes && chunks.length > 0 && chunks[chunks.length - 1].length + remaining <= TIKTOK_GUIDELINES.maxChunkSizeBytes
         ? null
@@ -457,15 +829,17 @@ export function planSequentialChunks(totalBytes, preferredChunkBytes = TIKTOK_GU
 }
 
 /**
- * Verifies Content-Range & Content-Length invariants and executes sequential chunk uploads with retry/expiry handling.
+ * Verifies Content-Range & Content-Length invariants and executes resumable sequential chunk uploads.
  */
 export async function executeChunkedUpload({
   file,
   uploadUrl,
   chunkSizeBytes = TIKTOK_GUIDELINES.defaultChunkSizeBytes,
+  startChunkIndex = 0,
   maxRetries = 3,
   fetchImpl = globalThis.fetch,
   onProgress = () => {},
+  onChunkComplete = () => {},
   signal
 }) {
   if (!file) throw new Error('Missing original file.');
@@ -477,12 +851,18 @@ export async function executeChunkedUpload({
   }
 
   const plan = planSequentialChunks(file.size, chunkSizeBytes);
-  let uploadedBytes = 0;
+  let uploadedBytes = plan.chunks
+    .slice(0, Math.max(0, startChunkIndex))
+    .reduce((sum, c) => sum + c.contentLength, 0);
   const startedAt = Date.now();
+  const ledger = [];
 
-  for (const chunk of plan.chunks) {
+  for (let i = Math.max(0, startChunkIndex); i < plan.chunks.length; i++) {
+    const chunk = plan.chunks[i];
     if (signal?.aborted) {
-      throw new Error('Upload cancelled by user.');
+      const abortErr = new Error(`Upload paused at chunk ${chunk.index + 1}/${plan.chunkCount}.`);
+      abortErr.resumeFromChunkIndex = chunk.index;
+      throw abortErr;
     }
 
     const blobSlice = file.slice(chunk.start, chunk.end + 1);
@@ -493,6 +873,8 @@ export async function executeChunkedUpload({
     let attempt = 0;
     let delivered = false;
     let lastErr = null;
+    let finalStatus = null;
+    const chunkStartMs = Date.now();
 
     while (attempt <= maxRetries && !delivered) {
       try {
@@ -507,6 +889,7 @@ export async function executeChunkedUpload({
           signal
         });
 
+        finalStatus = res.status;
         if (res.status === 401 || res.status === 403 || res.status === 410) {
           throw new Error(`Upload URL expired or rejected (HTTP ${res.status}). Re-initialize upload session.`);
         }
@@ -518,6 +901,7 @@ export async function executeChunkedUpload({
       } catch (err) {
         lastErr = err;
         if (err.message?.includes('expired') || signal?.aborted || attempt === maxRetries) {
+          err.resumeFromChunkIndex = chunk.index;
           throw err;
         }
         attempt += 1;
@@ -528,6 +912,18 @@ export async function executeChunkedUpload({
     if (!delivered && lastErr) throw lastErr;
 
     uploadedBytes += chunk.contentLength;
+    const chunkDurationMs = Date.now() - chunkStartMs;
+    const entry = {
+      index: chunk.index,
+      contentRange: chunk.contentRange,
+      bytes: chunk.contentLength,
+      status: finalStatus,
+      retries: attempt,
+      durationMs: chunkDurationMs
+    };
+    ledger.push(entry);
+    onChunkComplete(entry);
+
     const elapsedSec = Math.max(0.001, (Date.now() - startedAt) / 1000);
     onProgress({
       chunkIndex: chunk.index,
@@ -543,14 +939,11 @@ export async function executeChunkedUpload({
     completed: true,
     uploadedBytes,
     totalBytes: plan.totalBytes,
-    chunkCount: plan.chunkCount
+    chunkCount: plan.chunkCount,
+    ledger
   };
 }
 
-/**
- * Builds the 4-stage comparison matrix distinguishing A (Original), B (Browser Prepared),
- * C (Transferred to TikTok), and D (Published Version).
- */
 export function buildFourStageComparison({
   originalMeta,
   originalHash,
@@ -602,8 +995,8 @@ export function buildFourStageComparison({
         published: publishedMeta ? fmtBitrate(publishedMeta) : 'Unavailable'
       },
       {
-        metric: 'Codec',
-        original: originalMeta?.videoCodec || 'Unavailable',
+        metric: 'Codec / Profile',
+        original: originalMeta?.videoCodec ? `${originalMeta.videoCodec}${originalMeta.bitDepth ? ` (${originalMeta.bitDepth}-bit)` : ''}` : 'Unavailable',
         browserPrepared: (browserPreparedMeta || originalMeta)?.videoCodec || 'Unavailable',
         transferred: transferredMeta?.videoCodec || 'Pending',
         published: publishedMeta?.videoCodec || 'Unavailable'

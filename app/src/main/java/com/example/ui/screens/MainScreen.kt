@@ -31,13 +31,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoFile
@@ -48,6 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -68,9 +69,11 @@ import com.example.model.ConfigValidationResult
 import com.example.model.DeviceHardwareProfile
 import com.example.model.MediaInputKind
 import com.example.model.MediaInspectionResult
+import com.example.model.PlannedChangeSummary
 import com.example.model.ProcessingPreset
 import com.example.model.TranscodeConfig
 import com.example.model.TranscodeJobState
+import com.example.model.UsageComplexityMode
 import com.example.ui.components.EnginePipelineVisualizer
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.SpringGlassPill
@@ -89,13 +92,21 @@ fun MainScreen(
     validation: ConfigValidationResult,
     hardwareProfile: DeviceHardwareProfile,
     jobState: TranscodeJobState,
+    complexityMode: UsageComplexityMode,
+    preferRemuxCopy: Boolean,
+    plannedChanges: PlannedChangeSummary,
+    activeQueueCount: Int,
     statusMessage: String?,
     onInspectMedia: (android.net.Uri, MediaInputKind?) -> Unit,
     onSelectPreset: (ProcessingPreset) -> Unit,
+    onSetComplexityMode: (UsageComplexityMode) -> Unit,
+    onToggleRemuxCopy: (Boolean) -> Unit,
     onStartTranscode: () -> Unit,
+    onEnqueueJob: () -> Unit,
     onCancelTranscode: () -> Unit,
     onSaveOutput: (android.net.Uri) -> Unit,
     onShareOutput: () -> Intent?,
+    onNavigateRoute: (String) -> Unit,
     onClearStatus: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -178,12 +189,59 @@ fun MainScreen(
                                 )
                             }
                             Text(
-                                text = "${hardwareProfile.socModel} • ${hardwareProfile.hardwareEncodersCount} HW Codecs • Thermal ${hardwareProfile.thermalStatusLabel}",
+                                text = "${hardwareProfile.socModel} • ${hardwareProfile.hardwareEncodersCount} HW Encoders • ${hardwareProfile.availableStorageMb} MB Free • Thermal ${hardwareProfile.thermalStatusLabel}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = accent.glow,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+            }
+
+            // Simple vs Advanced Mode + Workstation Quick Actions
+            item {
+                LiquidGlassCard {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            UsageComplexityMode.entries.forEach { mode ->
+                                SpringGlassPill(
+                                    selected = complexityMode == mode,
+                                    onClick = { onSetComplexityMode(mode) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("mode_${mode.name.lowercase()}")
+                                ) {
+                                    Text(mode.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val quickTabs = listOf(
+                                "media_lab" to "Media Lab",
+                                "tiktok_bridge" to "TikTok Bridge",
+                                "image_lab" to "Image Lab",
+                                "queue" to "Queue ($activeQueueCount)",
+                                "diagnostics" to "Diagnostics"
+                            )
+                            quickTabs.forEach { (route, label) ->
+                                SpringGlassPill(
+                                    selected = false,
+                                    onClick = { onNavigateRoute(route) },
+                                    modifier = Modifier.testTag("quick_nav_$route")
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelSmall, color = accent.glow)
+                                }
+                            }
                         }
                     }
                 }
@@ -285,7 +343,7 @@ fun MainScreen(
                                     color = SpecularWhite
                                 )
                                 Text(
-                                    text = "Codec: ${selectedMedia.videoCodec ?: selectedMedia.mimeType} • SHA-256: ${selectedMedia.sha256Hex.take(18)}...",
+                                    text = "Codec: ${selectedMedia.videoCodec ?: selectedMedia.mimeType} • Full SHA-256: ${selectedMedia.sha256Hex.take(18)}...",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -301,7 +359,7 @@ fun MainScreen(
                 }
             }
 
-            // 5 Processing Presets
+            // 5 Processing Presets & Planned Change Summary
             item {
                 LiquidGlassCard {
                     Column(
@@ -354,15 +412,39 @@ fun MainScreen(
                             }
                         }
 
-                        config.preset?.let { activePreset ->
-                            Text(
-                                text = activePreset.summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Prefer Lossless Remux (When Compatible)", style = MaterialTheme.typography.titleSmall, color = SpecularWhite)
+                                Text(plannedChanges.plannedSummary, style = MaterialTheme.typography.labelSmall, color = if (plannedChanges.isLosslessVideo) EmeraldOk else accent.glow)
+                            }
+                            Switch(checked = preferRemuxCopy, onCheckedChange = onToggleRemuxCopy)
                         }
 
-                        if (validation.warnings.isNotEmpty()) {
+                        if (complexityMode == UsageComplexityMode.ADVANCED) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.3f))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("Planned Pipeline Changes (${plannedChanges.operationType.label}):", style = MaterialTheme.typography.labelMedium, color = accent.glow)
+                                plannedChanges.changes.forEach { line ->
+                                    Text("• $line", style = MaterialTheme.typography.labelSmall, color = SpecularWhite)
+                                }
+                            }
+                        }
+
+                        val activeWarnings = buildList {
+                            plannedChanges.hdrRiskWarning?.let { add(it) }
+                            addAll(validation.warnings)
+                        }
+                        if (activeWarnings.isNotEmpty()) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -371,7 +453,7 @@ fun MainScreen(
                                     .padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                validation.warnings.take(2).forEach { w ->
+                                activeWarnings.take(2).forEach { w ->
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.Top
@@ -404,7 +486,7 @@ fun MainScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
                                 onClick = onStartTranscode,
@@ -419,6 +501,16 @@ fun MainScreen(
                                 Text(if (isProcessing) "Processing..." else "Process Locally")
                             }
 
+                            OutlinedButton(
+                                onClick = onEnqueueJob,
+                                enabled = selectedMedia != null && validation.isValid,
+                                modifier = Modifier
+                                    .height(52.dp)
+                                    .testTag("enqueue_main_button")
+                            ) {
+                                Icon(Icons.Rounded.PlaylistAdd, contentDescription = "Add to processing queue")
+                            }
+
                             if (isProcessing) {
                                 OutlinedButton(
                                     onClick = onCancelTranscode,
@@ -427,8 +519,6 @@ fun MainScreen(
                                         .testTag("cancel_transcode_button")
                                 ) {
                                     Icon(Icons.Rounded.Cancel, contentDescription = stringResource(R.string.cd_cancel_transcode), tint = RoseError)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Stop", color = RoseError)
                                 }
                             }
                         }
@@ -440,7 +530,7 @@ fun MainScreen(
                         ) {
                             when (jobState) {
                                 is TranscodeJobState.Inspecting -> {
-                                    Text("Inspecting source container & SHA-256...", color = accent.glow)
+                                    Text("Inspecting source container atoms & streaming SHA-256...", color = accent.glow)
                                 }
                                 is TranscodeJobState.Processing -> {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -467,7 +557,7 @@ fun MainScreen(
                                         ) {
                                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldOk)
                                             Text(
-                                                text = "Master Complete • ${r.outputWidth}x${r.outputHeight} @ ${r.outputFps} FPS",
+                                                text = "${if (r.isRemuxCopy) "Remux Complete" else "Master Complete"} • ${r.outputWidth}x${r.outputHeight} @ ${r.outputFps} FPS",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = EmeraldOk
                                             )
@@ -477,6 +567,13 @@ fun MainScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SpecularWhite
                                         )
+                                        r.notes.firstOrNull()?.let { note ->
+                                            Text(
+                                                text = note,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = AmberWarn
+                                            )
+                                        }
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Button(
                                                 onClick = { saveOutputLauncher.launch(r.outputDisplayName) },

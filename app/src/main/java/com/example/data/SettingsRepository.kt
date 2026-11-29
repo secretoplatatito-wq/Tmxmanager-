@@ -8,6 +8,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppSettings
 import com.example.model.ExecutionMode
 import com.example.model.ThemeVariant
+import com.example.model.UsageComplexityMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -17,6 +18,7 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val EXECUTION_MODE = stringPreferencesKey("execution_mode")
+        val COMPLEXITY_MODE = stringPreferencesKey("complexity_mode")
         val PRESERVE_ORIGINAL = booleanPreferencesKey("preserve_original")
         val AUTO_VERIFY_SHA256 = booleanPreferencesKey("auto_verify_sha256")
         val THERMAL_GUARD = booleanPreferencesKey("thermal_guard")
@@ -31,6 +33,9 @@ class SettingsRepository(private val context: Context) {
             executionMode = prefs[Keys.EXECUTION_MODE]?.let { name ->
                 ExecutionMode.entries.firstOrNull { it.name == name }
             } ?: ExecutionMode.AUTO,
+            complexityMode = prefs[Keys.COMPLEXITY_MODE]?.let { name ->
+                UsageComplexityMode.entries.firstOrNull { it.name == name }
+            } ?: UsageComplexityMode.SIMPLE,
             preserveOriginalMedia = prefs[Keys.PRESERVE_ORIGINAL] ?: true,
             autoVerifySha256 = prefs[Keys.AUTO_VERIFY_SHA256] ?: true,
             thermalGuardEnabled = prefs[Keys.THERMAL_GUARD] ?: true,
@@ -49,6 +54,9 @@ class SettingsRepository(private val context: Context) {
                 executionMode = prefs[Keys.EXECUTION_MODE]?.let { n ->
                     ExecutionMode.entries.firstOrNull { it.name == n }
                 } ?: ExecutionMode.AUTO,
+                complexityMode = prefs[Keys.COMPLEXITY_MODE]?.let { n ->
+                    UsageComplexityMode.entries.firstOrNull { it.name == n }
+                } ?: UsageComplexityMode.SIMPLE,
                 preserveOriginalMedia = prefs[Keys.PRESERVE_ORIGINAL] ?: true,
                 autoVerifySha256 = prefs[Keys.AUTO_VERIFY_SHA256] ?: true,
                 thermalGuardEnabled = prefs[Keys.THERMAL_GUARD] ?: true,
@@ -61,6 +69,7 @@ class SettingsRepository(private val context: Context) {
             )
             val updated = transform(current)
             prefs[Keys.EXECUTION_MODE] = updated.executionMode.name
+            prefs[Keys.COMPLEXITY_MODE] = updated.complexityMode.name
             prefs[Keys.PRESERVE_ORIGINAL] = updated.preserveOriginalMedia
             prefs[Keys.AUTO_VERIFY_SHA256] = updated.autoVerifySha256
             prefs[Keys.THERMAL_GUARD] = updated.thermalGuardEnabled

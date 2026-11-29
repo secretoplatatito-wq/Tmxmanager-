@@ -53,10 +53,19 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ui.TmxViewModel
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.screens.AboutScreen
+import com.example.ui.screens.CodecLaboratoryScreen
 import com.example.ui.screens.CustomScreen
+import com.example.ui.screens.DiagnosticsScreen
+import com.example.ui.screens.FileManagerScreen
+import com.example.ui.screens.HardwareIntelligenceScreen
+import com.example.ui.screens.HdrLabScreen
+import com.example.ui.screens.ImageLabScreen
 import com.example.ui.screens.MainScreen
+import com.example.ui.screens.MediaLabScreen
+import com.example.ui.screens.ProcessingQueueScreen
 import com.example.ui.screens.ServicesScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TikTokBridgeScreen
 import com.example.ui.theme.GlassPlum
 import com.example.ui.theme.LocalTmxAccent
 import com.example.ui.theme.MutedLavender
@@ -69,6 +78,15 @@ object TmxRoutes {
     const val SERVICES = "services"
     const val SETTINGS = "settings"
     const val ABOUT = "about"
+    const val MEDIA_LAB = "media_lab"
+    const val TIKTOK_BRIDGE = "tiktok_bridge"
+    const val HARDWARE_INTEL = "hardware_intel"
+    const val CODEC_LAB = "codec_lab"
+    const val HDR_LAB = "hdr_lab"
+    const val QUEUE = "queue"
+    const val DIAGNOSTICS = "diagnostics"
+    const val FILE_MANAGER = "file_manager"
+    const val IMAGE_LAB = "image_lab"
 }
 
 private data class TmxNavItem(
@@ -110,12 +128,40 @@ fun TmxManagerApp(viewModel: TmxViewModel) {
     val diagnostics by viewModel.diagnostics.collectAsStateWithLifecycle()
     val statusMessage by viewModel.extensionStatusMessage.collectAsStateWithLifecycle()
     val extensionHashInfo by viewModel.extensionHashInfo.collectAsStateWithLifecycle()
+    val preferRemuxCopy by viewModel.preferRemuxCopy.collectAsStateWithLifecycle()
+    val selectedPlatformProfile by viewModel.selectedPlatformProfile.collectAsStateWithLifecycle()
+    val compatibilityReport by viewModel.compatibilityReport.collectAsStateWithLifecycle()
+    val plannedChanges by viewModel.plannedChanges.collectAsStateWithLifecycle()
+    val hdrComparison by viewModel.hdrComparison.collectAsStateWithLifecycle()
+    val queueJobs by viewModel.queueJobs.collectAsStateWithLifecycle()
+    val recentFailures by viewModel.recentFailures.collectAsStateWithLifecycle()
+    val uploadStatus by viewModel.uploadStatus.collectAsStateWithLifecycle()
+    val workspaceFiles by viewModel.workspaceFiles.collectAsStateWithLifecycle()
+    val imageDetail by viewModel.imageDetail.collectAsStateWithLifecycle()
+    val imageResult by viewModel.imageResult.collectAsStateWithLifecycle()
+    val imageBusy by viewModel.imageBusy.collectAsStateWithLifecycle()
 
     TMXManagerTheme(variant = settings.themeVariant) {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route ?: TmxRoutes.MAIN
         val accent = LocalTmxAccent.current
+
+        val navigateTopTab: (String) -> Unit = { route ->
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+
+        val navigateSecondary: (String) -> Unit = { route ->
+            navController.navigate(route) {
+                launchSingleTop = true
+            }
+        }
 
         LiquidGlassBackdrop(
             blurEnabled = settings.liquidGlassBlurEnabled,
@@ -139,15 +185,7 @@ fun TmxManagerApp(viewModel: TmxViewModel) {
                                     val label = stringResource(item.labelRes)
                                     NavigationBarItem(
                                         selected = selected,
-                                        onClick = {
-                                            navController.navigate(item.route) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
+                                        onClick = { navigateTopTab(item.route) },
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -183,15 +221,7 @@ fun TmxManagerApp(viewModel: TmxViewModel) {
                                     val label = stringResource(item.labelRes)
                                     NavigationRailItem(
                                         selected = selected,
-                                        onClick = {
-                                            navController.navigate(item.route) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
+                                        onClick = { navigateTopTab(item.route) },
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -226,13 +256,21 @@ fun TmxManagerApp(viewModel: TmxViewModel) {
                                     validation = validation,
                                     hardwareProfile = hardwareProfile,
                                     jobState = jobState,
+                                    complexityMode = settings.complexityMode,
+                                    preferRemuxCopy = preferRemuxCopy,
+                                    plannedChanges = plannedChanges,
+                                    activeQueueCount = queueJobs.size,
                                     statusMessage = statusMessage,
                                     onInspectMedia = viewModel::inspectSelectedMedia,
                                     onSelectPreset = viewModel::selectPreset,
+                                    onSetComplexityMode = viewModel::setComplexityMode,
+                                    onToggleRemuxCopy = viewModel::setPreferRemuxCopy,
                                     onStartTranscode = viewModel::startTranscode,
+                                    onEnqueueJob = viewModel::enqueueCurrentMedia,
                                     onCancelTranscode = viewModel::cancelTranscode,
                                     onSaveOutput = viewModel::saveCompletedOutputToUri,
                                     onShareOutput = viewModel::createShareOutputIntent,
+                                    onNavigateRoute = navigateSecondary,
                                     onClearStatus = viewModel::clearStatusMessage
                                 )
                             }
@@ -270,12 +308,14 @@ fun TmxManagerApp(viewModel: TmxViewModel) {
                                     onRunCommand = viewModel::runTerminalCommand,
                                     onExportExtension = viewModel::exportExtensionToUri,
                                     onBuildShareIntent = viewModel::buildShareExtensionIntent,
+                                    onNavigateRoute = navigateSecondary,
                                     onClearStatus = viewModel::clearStatusMessage
                                 )
                             }
                             composable(TmxRoutes.SETTINGS) {
                                 SettingsScreen(
                                     settings = settings,
+                                    onComplexityModeChange = viewModel::setComplexityMode,
                                     onExecutionModeChange = viewModel::updateExecutionMode,
                                     onPreserveOriginalChange = viewModel::togglePreserveOriginal,
                                     onAutoSha256Change = viewModel::toggleAutoSha256,
@@ -291,6 +331,99 @@ fun TmxManagerApp(viewModel: TmxViewModel) {
                                     hardwareProfile = hardwareProfile,
                                     diagnostics = diagnostics,
                                     onRunDiagnostics = viewModel::runSelfTests
+                                )
+                            }
+                            composable(TmxRoutes.MEDIA_LAB) {
+                                MediaLabScreen(
+                                    selectedMedia = selectedMedia,
+                                    selectedProfile = selectedPlatformProfile,
+                                    compatibilityReport = compatibilityReport,
+                                    plannedChanges = plannedChanges,
+                                    preferRemuxCopy = preferRemuxCopy,
+                                    onBack = { navController.popBackStack() },
+                                    onInspectMedia = viewModel::inspectSelectedMedia,
+                                    onSelectPlatformProfile = viewModel::setPlatformProfile,
+                                    onToggleRemuxCopy = viewModel::setPreferRemuxCopy
+                                )
+                            }
+                            composable(TmxRoutes.TIKTOK_BRIDGE) {
+                                TikTokBridgeScreen(
+                                    selectedMedia = selectedMedia,
+                                    jobState = jobState,
+                                    uploadStatus = uploadStatus,
+                                    pairingJson = viewModel.buildExtensionPairingJson(),
+                                    extensionHashInfo = extensionHashInfo,
+                                    statusMessage = statusMessage,
+                                    onBack = { navController.popBackStack() },
+                                    onStartUpload = viewModel::startAuthorizedUpload,
+                                    onCancelUpload = viewModel::cancelAuthorizedUpload,
+                                    onExportExtension = viewModel::exportExtensionToUri,
+                                    onBuildShareIntent = viewModel::buildShareExtensionIntent,
+                                    onClearStatus = viewModel::clearStatusMessage
+                                )
+                            }
+                            composable(TmxRoutes.HARDWARE_INTEL) {
+                                HardwareIntelligenceScreen(
+                                    hardwareProfile = hardwareProfile,
+                                    onRefresh = viewModel::refreshHardware,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                            composable(TmxRoutes.CODEC_LAB) {
+                                CodecLaboratoryScreen(
+                                    hardwareProfile = hardwareProfile,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                            composable(TmxRoutes.HDR_LAB) {
+                                HdrLabScreen(
+                                    selectedMedia = selectedMedia,
+                                    config = config,
+                                    hdrComparison = hdrComparison,
+                                    hardwareProfile = hardwareProfile,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                            composable(TmxRoutes.QUEUE) {
+                                ProcessingQueueScreen(
+                                    queueJobs = queueJobs,
+                                    selectedMedia = selectedMedia,
+                                    onBack = { navController.popBackStack() },
+                                    onEnqueueCurrent = viewModel::enqueueCurrentMedia,
+                                    onStartJob = viewModel::startQueueJob,
+                                    onCancelActive = viewModel::cancelTranscode,
+                                    onMoveUp = viewModel::moveQueueJobUp,
+                                    onRemoveJob = viewModel::removeQueueJob
+                                )
+                            }
+                            composable(TmxRoutes.DIAGNOSTICS) {
+                                DiagnosticsScreen(
+                                    diagnostics = diagnostics,
+                                    recentFailures = recentFailures,
+                                    onBack = { navController.popBackStack() },
+                                    onRunDiagnostics = viewModel::runSelfTests
+                                )
+                            }
+                            composable(TmxRoutes.FILE_MANAGER) {
+                                FileManagerScreen(
+                                    files = workspaceFiles,
+                                    availableStorageMb = hardwareProfile.availableStorageMb,
+                                    onBack = { navController.popBackStack() },
+                                    onRefresh = viewModel::refreshWorkspaceFiles,
+                                    onExportFileToUri = viewModel::saveWorkspaceFileToUri,
+                                    onDeleteFile = viewModel::deleteWorkspaceFile,
+                                    onClearTempCache = viewModel::clearTempExports
+                                )
+                            }
+                            composable(TmxRoutes.IMAGE_LAB) {
+                                ImageLabScreen(
+                                    detail = imageDetail,
+                                    result = imageResult,
+                                    busy = imageBusy,
+                                    onBack = { navController.popBackStack() },
+                                    onInspectImage = viewModel::inspectImageForLab,
+                                    onConvertImage = viewModel::convertImageInLab,
+                                    onExportResultToUri = viewModel::saveWorkspaceFileToUri
                                 )
                             }
                         }

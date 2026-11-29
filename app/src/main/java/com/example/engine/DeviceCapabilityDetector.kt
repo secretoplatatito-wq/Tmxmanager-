@@ -2,6 +2,8 @@ package com.example.engine
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.media.MediaCodecInfo
@@ -9,30 +11,37 @@ import android.media.MediaCodecList
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES20
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.StatFs
 import android.view.Display
+import com.example.model.CodecAccelerationType
 import com.example.model.CodecCapabilityInfo
 import com.example.model.ConfigValidationResult
 import com.example.model.DeviceHardwareProfile
 import com.example.model.ExecutionMode
 import com.example.model.HdrMode
 import com.example.model.TranscodeConfig
-import com.example.model.VideoCodecType
 import java.io.File
 
 class DeviceCapabilityDetector(private val context: Context) {
 
     fun inspectDevice(): DeviceHardwareProfile {
         val codecs = collectCodecs()
-        val (gpuRenderer, gpuVendor) = probeGlesGpuInfo()
+        val glesInfo = probeGlesGpuInfo()
         val (totalRamMb, availRamMb) = readMemoryMb()
+        val (totalStorageMb, availStorageMb) = readStorageMb()
+        val (batteryPct, batteryCharging) = readBatteryInfo()
         val (thermalLabel, thermalCode) = readThermalStatus()
         val hdrTypes = readDisplayHdrCapabilities()
 
         val videoEncoders = codecs.filter { it.isEncoder && it.mimeType.startsWith("video/") }
-        val hwEncoders = videoEncoders.count { it.isHardwareAccelerated }
-        val swEncoders = videoEncoders.count { !it.isHardwareAccelerated }
+        val videoDecoders = codecs.filter { !it.isEncoder && it.mimeType.startsWith("video/") }
+        val hwEncoders = videoEncoders.count { it.accelerationType == CodecAccelerationType.HARDWARE }
+        val swEncoders = videoEncoders.count { it.accelerationType != CodecAccelerationType.HARDWARE }
+        val hwDecoders = videoDecoders.count { it.accelerationType == CodecAccelerationType.HARDWARE }
+        val swDecoders = videoDecoders.count { it.accelerationType != CodecAccelerationType.HARDWARE }
 
         return DeviceHardwareProfile(
             androidVersion = Build.VERSION.RELEASE ?: "Unknown",
@@ -44,8 +53,8 @@ class DeviceCapabilityDetector(private val context: Context) {
             },
             cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
             cpuAbis = Build.SUPPORTED_ABIS?.toList().orEmpty(),
-            gpuRenderer = gpuRenderer,
-            gpuVendor = gpuVendor,
+            gpuRenderer = glesInfo.renderer,
+            gpuVendor = glesInfo.vendor,
             totalRamMb = totalRamMb,
             availableRamMb = availRamMb,
             thermalStatusLabel = thermalLabel,
@@ -61,7 +70,15 @@ class DeviceCapabilityDetector(private val context: Context) {
             shizukuInstalled = isPackageInstalled("moe.shizuku.privileged.api"),
             firefoxInstalled = listOf("org.mozilla.firefox", "org.mozilla.fenix", "org.mozilla.firefox_beta")
                 .any { isPackageInstalled(it) },
-            codecs = codecs
+            codecs = codecs,
+            totalStorageMb = totalStorageMb,
+            availableStorageMb = availStorageMb,
+            batteryPercent = batteryPct,
+            batteryCharging = batteryCharging,
+            glesVersion = glesInfo.version,
+            glesExtensionsCount = glesInfo.extensionsCount,
+            hardwareDecodersCount = hwDecoders,
+            softwareDecodersCount = swDecoders
         )
     }
 
@@ -102,12 +119,8 @@ class DeviceCapabilityDetector(private val context: Context) {
             }
         }
 
-        if (config.fps !in 1..240) {
-            errors += "Frame rate must be between 1 and 240 FPS."
-        }
-        if (config.peakNits !in 50..10000) {
-            errors += "Peak brightness must be between 50 and 10000 nits."
-        }
+        if (config.fps !in 1..240) errors += "Frame rate must be between 1 and 240 FPS."
+        if (config.peakNits !in 50..10000) errors += "Peak brightness must be between 50 and 10000 nits."
         if (config.maxFallNits !in 10..config.peakNits) {
             errors += "MaxFALL (${config.maxFallNits}) must be between 10 and Peak Nits (${config.peakNits})."
         }
@@ -187,12 +200,9 @@ class DeviceCapabilityDetector(private val context: Context) {
                 if (!mime.startsWith("video/") && !mime.startsWith("audio/")) continue
                 val caps = runCatching { info.getCapabilitiesForType(mime) }.getOrNull() ?: continue
                 val vCaps = caps.videoCapabilities
-                val isHw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    info.isHardwareAccelerated
-                } else {
-                    !info.name.startsWith("OMX.google.", ignoreCase = true) &&
-                        !info.name.startsWith("c2.android.", ignoreCase = true)
-                }
+
+                val accelType = resolveAccelerationType(info)
+                val isHw = accelType == CodecAccelerationType.HARDWARE
 
                 val supports10BitHdr = caps.profileLevels.any { pl ->
                     (mime == "video/hevc" && (
@@ -216,6 +226,9 @@ class DeviceCapabilityDetector(private val context: Context) {
                         ?: vCaps?.supportedFrameRates?.upper?.toInt()
                 }.getOrNull()
 
+                val profileNames = caps.profileLevels.map { describeProfile(mime, it.profile) }.distinct().take(6)
+                val colorFormats = caps.colorFormats.map { describeColorFormat(it) }.distinct().take(4)
+
                 results += CodecCapabilityInfo(
                     name = info.name,
                     mimeType = mime,
@@ -226,11 +239,59 @@ class DeviceCapabilityDetector(private val context: Context) {
                     maxFps = maxFps,
                     maxBitrateBps = vCaps?.bitrateRange?.upper,
                     supports10BitHdr = supports10BitHdr,
-                    supportsDolbyVision = supportsDv
+                    supportsDolbyVision = supportsDv,
+                    accelerationType = accelType,
+                    profileNames = profileNames,
+                    colorFormatNames = colorFormats,
+                    selectionRationale = "${accelType.label} • ${info.name}"
                 )
             }
         }
         return results
+    }
+
+    private fun resolveAccelerationType(info: MediaCodecInfo): CodecAccelerationType {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return when {
+                info.isHardwareAccelerated -> CodecAccelerationType.HARDWARE
+                info.isSoftwareOnly -> CodecAccelerationType.SOFTWARE
+                else -> CodecAccelerationType.UNKNOWN
+            }
+        }
+        return if (info.name.startsWith("OMX.google.", ignoreCase = true) ||
+            info.name.startsWith("c2.android.", ignoreCase = true)
+        ) {
+            CodecAccelerationType.SOFTWARE
+        } else {
+            CodecAccelerationType.UNKNOWN
+        }
+    }
+
+    private fun describeProfile(mime: String, profile: Int): String = when (mime) {
+        "video/hevc" -> when (profile) {
+            MediaCodecInfo.CodecProfileLevel.HEVCProfileMain -> "Main"
+            MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 -> "Main10"
+            MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 -> "Main10 HDR10"
+            MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus -> "Main10 HDR10+"
+            else -> "P($profile)"
+        }
+        "video/avc" -> when (profile) {
+            MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline -> "Baseline"
+            MediaCodecInfo.CodecProfileLevel.AVCProfileMain -> "Main"
+            MediaCodecInfo.CodecProfileLevel.AVCProfileHigh -> "High"
+            MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10 -> "High10"
+            else -> "P($profile)"
+        }
+        else -> "P($profile)"
+    }
+
+    @Suppress("DEPRECATION")
+    private fun describeColorFormat(fmt: Int): String = when (fmt) {
+        MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface -> "Surface"
+        MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible -> "YUV420Flex"
+        MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar -> "YUV420P"
+        MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar -> "NV12/NV21"
+        else -> "0x${fmt.toString(16)}"
     }
 
     private fun readMemoryMb(): Pair<Long, Long> {
@@ -239,6 +300,28 @@ class DeviceCapabilityDetector(private val context: Context) {
         val mi = ActivityManager.MemoryInfo()
         am.getMemoryInfo(mi)
         return (mi.totalMem / (1024L * 1024L)) to (mi.availMem / (1024L * 1024L))
+    }
+
+    private fun readStorageMb(): Pair<Long, Long> {
+        return runCatching {
+            val stat = StatFs(context.filesDir.absolutePath)
+            val totalMb = stat.totalBytes / (1024L * 1024L)
+            val availMb = stat.availableBytes / (1024L * 1024L)
+            totalMb to availMb
+        }.getOrDefault(0L to 0L)
+    }
+
+    private fun readBatteryInfo(): Pair<Int?, Boolean> {
+        return runCatching {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt() else null
+            val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            pct to charging
+        }.getOrDefault(null to false)
     }
 
     @Suppress("DEPRECATION")
@@ -261,12 +344,23 @@ class DeviceCapabilityDetector(private val context: Context) {
         }
     }
 
-    private fun probeGlesGpuInfo(): Pair<String, String> {
+    private data class GlesProbeResult(
+        val renderer: String,
+        val vendor: String,
+        val version: String,
+        val extensionsCount: Int
+    )
+
+    private fun probeGlesGpuInfo(): GlesProbeResult {
         return runCatching {
             val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-            if (dpy == EGL14.EGL_NO_DISPLAY) return "Unavailable" to "Unknown"
+            if (dpy == EGL14.EGL_NO_DISPLAY) {
+                return GlesProbeResult("Unavailable", "Unknown", "Unavailable", 0)
+            }
             val version = IntArray(2)
-            if (!EGL14.eglInitialize(dpy, version, 0, version, 1)) return "Unavailable" to "Unknown"
+            if (!EGL14.eglInitialize(dpy, version, 0, version, 1)) {
+                return GlesProbeResult("Unavailable", "Unknown", "Unavailable", 0)
+            }
 
             val attribList = intArrayOf(
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
@@ -276,7 +370,8 @@ class DeviceCapabilityDetector(private val context: Context) {
             val configs = arrayOfNulls<EGLConfig>(1)
             val numConfigs = IntArray(1)
             EGL14.eglChooseConfig(dpy, attribList, 0, configs, 0, 1, numConfigs, 0)
-            val cfg = configs.firstOrNull() ?: return "EGL Config Unavailable" to "Unknown"
+            val cfg = configs.firstOrNull()
+                ?: return GlesProbeResult("EGL Config Unavailable", "Unknown", "EGL ${version[0]}.${version[1]}", 0)
             val ctx = EGL14.eglCreateContext(
                 dpy, cfg, EGL14.EGL_NO_CONTEXT,
                 intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0
@@ -287,12 +382,18 @@ class DeviceCapabilityDetector(private val context: Context) {
             EGL14.eglMakeCurrent(dpy, surf, surf, ctx)
             val renderer = GLES20.glGetString(GLES20.GL_RENDERER) ?: "GLES20 Renderer"
             val vendor = GLES20.glGetString(GLES20.GL_VENDOR) ?: "Unknown Vendor"
+            val glVersion = GLES20.glGetString(GLES20.GL_VERSION) ?: "OpenGL ES 2.0"
+            val extCount = (GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: "")
+                .split(' ')
+                .count { it.isNotBlank() }
             EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             EGL14.eglDestroySurface(dpy, surf)
             EGL14.eglDestroyContext(dpy, ctx)
             EGL14.eglTerminate(dpy)
-            renderer to vendor
-        }.getOrElse { "GLES Probe Fallback (${Build.HARDWARE})" to Build.MANUFACTURER }
+            GlesProbeResult(renderer, vendor, glVersion, extCount)
+        }.getOrElse {
+            GlesProbeResult("GLES Probe Fallback (${Build.HARDWARE})", Build.MANUFACTURER, "Unavailable", 0)
+        }
     }
 
     private fun isPackageInstalled(packageName: String): Boolean {

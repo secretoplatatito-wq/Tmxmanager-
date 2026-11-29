@@ -4,6 +4,7 @@ import android.os.Build
 import com.example.model.DiagnosticTestResult
 import com.example.model.ExecutionMode
 import com.example.model.ProcessingPreset
+import com.example.model.TmxErrorCode
 import com.example.model.TranscodeConfig
 
 class DiagnosticsRunner(
@@ -20,14 +21,15 @@ class DiagnosticsRunner(
         results += DiagnosticTestResult(
             name = "Android Version & Compatibility Guard",
             passed = profile.sdkInt >= Build.VERSION_CODES.N,
-            detail = "Running Android ${profile.androidVersion} (API ${profile.sdkInt}); Thermal API=${profile.sdkInt >= 29}, Display HDR API=${profile.sdkInt >= 24}, SoC API=${profile.sdkInt >= 31}."
+            detail = "Android ${profile.androidVersion} (API ${profile.sdkInt}); Thermal API=${profile.sdkInt >= 29}, Display HDR API=${profile.sdkInt >= 24}, SoC API=${profile.sdkInt >= 31}."
         )
 
-        // 2. Hardware & Thermal Telemetry
+        // 2. Hardware, Storage & Thermal Telemetry
         results += DiagnosticTestResult(
-            name = "Device Capability & Thermal Detector",
-            passed = profile.cpuCores > 0 && profile.codecs.isNotEmpty(),
-            detail = "${profile.cpuCores} CPU cores, GPU '${profile.gpuRenderer}', ${profile.hardwareEncodersCount} HW encoders, Thermal=${profile.thermalStatusLabel}."
+            name = "Hardware, Storage & Thermal Telemetry",
+            passed = profile.cpuCores > 0 && profile.codecs.isNotEmpty() && profile.availableStorageMb > 20L,
+            detail = "${profile.cpuCores} cores, ${profile.availableStorageMb} MB free, ${profile.hardwareEncodersCount} HW/${profile.softwareEncodersCount} SW encoders, Thermal=${profile.thermalStatusLabel}.",
+            errorCode = if (profile.availableStorageMb <= 20L) TmxErrorCode.TMX_007 else null
         )
 
         // 3. Encoder Surface Configure Probe
@@ -35,19 +37,31 @@ class DiagnosticsRunner(
         results += DiagnosticTestResult(
             name = "MediaCodec Surface Encoder Probe",
             passed = encOk,
-            detail = encDetail
+            detail = encDetail,
+            errorCode = if (encOk) null else TmxErrorCode.TMX_003
         )
 
-        // 4. Manual Numeric Input & Preset Validation (including 10000 nits / 10000 Kbps)
+        // 4. NIST SHA-256 Known-Vector Integrity Verification
+        val expectedAbcSha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        val actualAbc = Sha256IntegrityEngine.hashStream("abc".byteInputStream())
+        val shaOk = actualAbc.sha256Hex == expectedAbcSha && actualAbc.verifiedFullBytes
+        results += DiagnosticTestResult(
+            name = "Streaming SHA-256 Vector Self-Test",
+            passed = shaOk,
+            detail = if (shaOk) "NIST 'abc' SHA-256 matched exactly in bounded 64 KB streaming buffer." else "Vector mismatch: ${actualAbc.sha256Hex}",
+            errorCode = if (shaOk) null else TmxErrorCode.TMX_011
+        )
+
+        // 5. Manual Numeric Input & Preset Validation
         val proConfig = TranscodeConfig.fromPreset(ProcessingPreset.PROFESSIONAL)
         val validation = capabilityDetector.validateConfig(proConfig, profile, ExecutionMode.AUTO)
         results += DiagnosticTestResult(
             name = "Preset & Manual Parameter Validation",
             passed = validation.isValid,
-            detail = "100 Mbps / 120 FPS / 10000 nits validated -> effective ${"%.1f".format(validation.effectiveBitrateBps / 1_000_000.0)} Mbps @ ${validation.effectiveFps} FPS (${validation.warnings.size} hardware advisory notes)."
+            detail = "100 Mbps / 120 FPS / 10000 nits validated -> effective ${"%.1f".format(validation.effectiveBitrateBps / 1_000_000.0)} Mbps @ ${validation.effectiveFps} FPS."
         )
 
-        // 5. Bundled Firefox Extension (.xpi & .zip) Asset Integrity
+        // 6. Bundled Firefox Extension (.xpi & .zip) Asset Integrity
         val xpiCheck = runCatching { extensionPackager.getAssetSizeAndHash(ExtensionPackager.XPI_ASSET_NAME) }
         val zipCheck = runCatching { extensionPackager.getAssetSizeAndHash(ExtensionPackager.ZIP_ASSET_NAME) }
         results += DiagnosticTestResult(
