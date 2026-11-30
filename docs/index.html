@@ -1,101 +1,152 @@
 <!DOCTYPE html>
-<html lang="en" class="scroll-smooth">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#05030a" />
-  <title>TMXManager — Bit-Exact Media Engine &amp; TikTok HQ Bridge | by retroplasm</title>
+  <title>TMXManager — Bit-Exact Media Engine &amp; Direct Downloads | retroplasm</title>
   <meta
     name="description"
-    content="TMXManager by retroplasm: Android HDR10 / MediaCodec workstation, ISOBMFF binary laboratory, 20 GB bounded SHA-256 streaming engine, and Lemur / Firefox MV3 TikTok HQ Bridge."
+    content="TMXManager 2.0 by retroplasm: Android MediaCodec & HDR10 workstation, ISOBMFF binary lab, and TMX TikTok HQ Bridge for Lemur Browser & Firefox. Direct APK & extension downloads."
   />
 
-  <!-- Fonts: Display + Technical Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@700;800&display=swap"
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Syne:wght@700;800&display=swap"
     rel="stylesheet"
   />
 
-  <!-- Tailwind CSS (Utility Layer) -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          fontFamily: {
-            display: ['Syne', 'Space Grotesk', 'system-ui', 'sans-serif'],
-            sans: ['Space Grotesk', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'ui-monospace', 'monospace']
-          },
-          colors: {
-            void: '#05030a',
-            obsidian: '#0b0616',
-            amethyst: '#9333ea',
-            orchid: '#a855f7',
-            lilac: '#d8b4fe',
-            crimson: '#ff2a4b',
-            electricCyan: '#50dcff'
-          }
-        }
-      }
-    };
-  </script>
-
   <style>
+    /* =========================================================================
+       TMX DESIGN SYSTEM — 3-LAYER TOKEN ARCHITECTURE
+       Inspired by ui-ux-pro-max-skill, html-ppt-skill & dashi-ppt-skill
+       Layer 1: Primitives -> Layer 2: Semantic -> Layer 3: Component
+       Aesthetic: Editorial Obsidian Minimal + Fine Drop of Maximalist 3D Chrome
+       ========================================================================= */
+
     :root {
-      --bg-void: #05030a;
-      --bg-surface: rgba(16, 9, 28, 0.62);
-      --border-glass: rgba(192, 132, 252, 0.24);
-      --accent-purple: #a855f7;
-      --accent-deep: #6d28d9;
-      --accent-crimson: #ff2a4b;
-      --accent-cyan: rgb(80, 220, 255);
-      --live-glow: #ffffff;
+      /* --- LAYER 1: PRIMITIVE TOKENS --- */
+      --p-void-950: #05030a;
+      --p-void-900: #0a0613;
+      --p-void-850: #100a1d;
+      --p-void-800: #170f29;
+      --p-ink-100: #f4f1fb;
+      --p-ink-300: #b7afc9;
+      --p-ink-500: #7a7191;
+      --p-purple-400: #c084fc;
+      --p-purple-500: #a855f7;
+      --p-purple-700: #6d28d9;
+      --p-crimson-500: #ff2a4b;
+      --p-cyan-400: rgb(80, 220, 255);
+      --p-emerald-400: #34d399;
+      --p-amber-400: #fbbf24;
+
+      --p-font-display: 'Syne', system-ui, -apple-system, sans-serif;
+      --p-font-sans: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+      --p-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+      --p-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --p-space-1: 4px;
+      --p-space-2: 8px;
+      --p-space-3: 12px;
+      --p-space-4: 16px;
+      --p-space-5: 24px;
+      --p-space-6: 32px;
+      --p-space-7: 48px;
+      --p-space-8: 88px;
+
+      /* --- LAYER 2: SEMANTIC TOKENS (Default: Obsidian Royal) --- */
+      --bg-canvas: var(--p-void-950);
+      --bg-surface: rgba(13, 8, 24, 0.88);
+      --bg-surface-elevated: rgba(20, 12, 36, 0.94);
+      --bg-surface-subtle: rgba(255, 255, 255, 0.025);
+      --border-hairline: rgba(255, 255, 255, 0.085);
+      --border-accent: rgba(192, 132, 252, 0.36);
+      --ink-primary: var(--p-ink-100);
+      --ink-secondary: var(--p-ink-300);
+      --ink-muted: var(--p-ink-500);
+      --accent-primary: var(--p-purple-500);
+      --accent-deep: var(--p-purple-700);
+      --accent-soft: rgba(168, 85, 247, 0.16);
+      --accent-glow: rgba(168, 85, 247, 0.36);
+      --accent-secondary: var(--p-cyan-400);
+      --status-good: var(--p-emerald-400);
+      --status-warn: var(--p-crimson-500);
+
+      /* --- LAYER 3: COMPONENT TOKENS --- */
+      --container-max: 1180px;
+      --radius-card: 18px;
+      --radius-ctrl: 11px;
+      --radius-pill: 999px;
+      --header-bg: rgba(8, 5, 16, 0.92);
+      --btn-primary-bg: linear-gradient(135deg, #9333ea 0%, #6d28d9 100%);
+      --btn-primary-border: rgba(216, 180, 254, 0.45);
       --mx: 50vw;
       --my: 50vh;
+    }
+
+    /* Theme Presets (dashi-ppt / html-ppt live theme switching) */
+    body[data-theme="crimson"] {
+      --bg-surface: rgba(18, 7, 15, 0.88);
+      --bg-surface-elevated: rgba(28, 10, 22, 0.94);
+      --border-accent: rgba(255, 42, 75, 0.44);
+      --accent-primary: #ff2a4b;
+      --accent-deep: #be123c;
+      --accent-soft: rgba(255, 42, 75, 0.16);
+      --accent-glow: rgba(255, 42, 75, 0.32);
+      --btn-primary-bg: linear-gradient(135deg, #e11d48 0%, #9f1239 100%);
+      --btn-primary-border: rgba(253, 164, 175, 0.45);
+    }
+
+    body[data-theme="cyan"] {
+      --bg-surface: rgba(7, 13, 22, 0.88);
+      --bg-surface-elevated: rgba(11, 21, 34, 0.94);
+      --border-accent: rgba(80, 220, 255, 0.42);
+      --accent-primary: rgb(80, 220, 255);
+      --accent-deep: #0284c7;
+      --accent-soft: rgba(80, 220, 255, 0.14);
+      --accent-glow: rgba(80, 220, 255, 0.28);
+      --btn-primary-bg: linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%);
+      --btn-primary-border: rgba(125, 211, 252, 0.48);
     }
 
     *, *::before, *::after {
       box-sizing: border-box;
     }
 
-    html, body {
-      margin: 0;
-      padding: 0;
-      background-color: var(--bg-void);
-      color: #f6f2ff;
-      font-family: 'Space Grotesk', system-ui, -apple-system, sans-serif;
-      overflow-x: hidden;
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: var(--p-font-sans);
       -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      font-size: 16px;
     }
 
-    /* Subtle Film Grain & Textured Editorial Backdrop */
-    .noise-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 4;
-      pointer-events: none;
-      opacity: 0.055;
-      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-      mix-blend-mode: overlay;
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      overflow-x: clip;
+      line-height: 1.55;
+      padding-bottom: env(safe-area-inset-bottom);
     }
 
-    /* Interactive Cursor Radial Glow */
-    .cursor-aura {
-      position: fixed;
-      inset: 0;
-      z-index: 2;
-      pointer-events: none;
-      background:
-        radial-gradient(520px circle at var(--mx) var(--my), rgba(168, 85, 247, 0.14), transparent 62%),
-        radial-gradient(900px circle at 15% 15%, rgba(109, 40, 217, 0.14), transparent 55%),
-        radial-gradient(800px circle at 85% 85%, rgba(80, 220, 255, 0.08), transparent 60%);
-      transition: background 0.12s linear;
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; cursor: pointer; color: inherit; background: none; border: none; padding: 0; }
+    code, pre, .mono { font-family: var(--p-font-mono); }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Focus visibility (a11y) */
+    :focus-visible {
+      outline: 2px solid var(--accent-primary);
+      outline-offset: 2px;
     }
 
-    /* Fixed Full-Viewport Three.js WebGL2 Canvas */
+    /* Fixed 3D WebGL Canvas (non-blocking, paused when hidden) */
     #tmx-webgl-canvas {
       position: fixed;
       inset: 0;
@@ -104,744 +155,1876 @@
       z-index: 1;
       pointer-events: none;
       display: block;
+      transition: opacity 0.35s ease;
+    }
+    body[data-perf="static"] #tmx-webgl-canvas {
+      opacity: 0;
     }
 
-    /* Kinetic Preloader Shutter */
-    #preloader {
+    /* Ambient Atmosphere & Fine Maximalist Grain (strictly non-blocking) */
+    .ambient-layer {
       position: fixed;
       inset: 0;
-      z-index: 90;
-      background: #040208;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 18px;
-      transition: transform 0.85s cubic-bezier(0.77, 0, 0.175, 1), opacity 0.55s ease;
-    }
-    #preloader.is-done {
-      transform: translateY(-100%);
-      opacity: 0;
+      z-index: 2;
       pointer-events: none;
+      background:
+        radial-gradient(640px circle at 12% 10%, var(--accent-soft), transparent 58%),
+        radial-gradient(560px circle at 90% 84%, rgba(80, 220, 255, 0.075), transparent 62%);
     }
 
-    .loader-bar-track {
-      width: min(320px, 72vw);
-      height: 3px;
-      background: rgba(255, 255, 255, 0.09);
-      border-radius: 999px;
-      overflow: hidden;
-    }
-    .loader-bar-fill {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #9333ea, #c084fc, rgb(80, 220, 255));
-      transition: width 0.2s ease-out;
-    }
-
-    /* Liquid Glass Surfaces */
-    .glass-panel {
-      background: linear-gradient(155deg, rgba(24, 12, 44, 0.72), rgba(9, 5, 18, 0.84));
-      backdrop-filter: blur(22px) saturate(145%);
-      -webkit-backdrop-filter: blur(22px) saturate(145%);
-      border: 1px solid rgba(192, 132, 252, 0.24);
-      box-shadow:
-        0 24px 64px rgba(0, 0, 0, 0.62),
-        inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    }
-
-    .glass-panel:hover {
-      border-color: rgba(216, 180, 254, 0.45);
-    }
-
-    /* Kinetic Typography Masks & Oversized Outlines */
-    .word-mask {
-      overflow: hidden;
-      display: inline-block;
-      vertical-align: bottom;
-    }
-    .word-inner {
-      display: inline-block;
-      will-change: transform, opacity;
-    }
-
-    .text-stroke-purple {
-      color: transparent;
-      -webkit-text-stroke: 1.5px rgba(216, 180, 254, 0.62);
-    }
-
-    /* Seamless Marquee Strip */
-    .marquee-track {
-      display: flex;
-      width: max-content;
-      animation: tmx-marquee 28s linear infinite;
-    }
-    .marquee-track:hover {
-      animation-play-state: paused;
-    }
-    @keyframes tmx-marquee {
-      0% { transform: translateX(0%); }
-      100% { transform: translateX(-50%); }
-    }
-
-    /* Flavor / Mode Tab Micro-Interaction */
-    .mode-pill {
-      transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .mode-pill.active {
-      background: linear-gradient(135deg, rgba(168, 85, 247, 0.35), rgba(109, 40, 217, 0.55));
-      border-color: rgba(233, 213, 255, 0.65);
-      color: #ffffff;
-      box-shadow: 0 8px 28px rgba(147, 51, 234, 0.36);
-    }
-
-    /* Magnetic Button Sweep */
-    .btn-kinetic {
-      position: relative;
-      overflow: hidden;
-      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.26s ease;
-    }
-    .btn-kinetic::before {
+    body[data-density="maximal"] .ambient-layer::after {
       content: '';
       position: absolute;
       inset: 0;
-      background: linear-gradient(115deg, transparent 20%, rgba(255, 255, 255, 0.24) 50%, transparent 80%);
-      transform: translateX(-120%);
-      transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .btn-kinetic:hover::before {
-      transform: translateX(120%);
-    }
-    .btn-kinetic:hover {
-      transform: translateY(-2px);
+      opacity: 0.032;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
     }
 
-    /* Motion-Graphic Scroll Progress Hairline */
-    #scrollProgressBar {
+    body[data-density="minimal"] .ambient-layer::after,
+    body[data-density="minimal"] .fine-reticle {
+      display: none;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      body[data-density="maximal"] .cursor-glow {
+        position: fixed;
+        inset: 0;
+        z-index: 2;
+        pointer-events: none;
+        background: radial-gradient(400px circle at var(--mx) var(--my), var(--accent-soft), transparent 68%);
+      }
+    }
+
+    /* Top Scroll Hairline */
+    #scrollProgress {
       position: fixed;
       top: 0;
       left: 0;
-      height: 2.5px;
+      height: 2px;
       width: 0%;
-      z-index: 60;
+      z-index: 90;
       background: linear-gradient(90deg, #ffffff, #ff2a4b, #a855f7, rgb(80, 220, 255));
-      box-shadow: 0 0 12px rgba(168, 85, 247, 0.75);
       pointer-events: none;
     }
 
-    .tilt-card {
-      transform-style: preserve-3d;
-      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease;
+    /* Fast Non-Blocking Curtain */
+    #preloader {
+      position: fixed;
+      inset: 0;
+      z-index: 95;
+      background: var(--bg-canvas);
+      display: grid;
+      place-items: center;
+      transition: opacity 0.36s var(--p-ease-out), visibility 0.36s ease;
+    }
+    #preloader.is-done {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .loader-inner {
+      text-align: center;
+      display: grid;
+      gap: 8px;
+      justify-items: center;
+    }
+    .loader-mark {
+      font-family: var(--p-font-display);
+      font-size: clamp(2rem, 6vw, 3.1rem);
+      font-weight: 800;
+      letter-spacing: -0.04em;
+    }
+    .loader-mark span { color: var(--accent-primary); }
+    .loader-sub {
+      font-family: var(--p-font-mono);
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      color: var(--ink-muted);
     }
 
-    /* Custom Scrollbar */
-    ::-webkit-scrollbar { width: 8px; }
-    ::-webkit-scrollbar-track { background: #05030a; }
-    ::-webkit-scrollbar-thumb {
-      background: linear-gradient(180deg, #9333ea, rgb(80, 220, 255));
+    /* Floating Header (mobile-friendly solid alpha, crisp desktop glass) */
+    .topbar-wrap {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 50;
+      padding: max(10px, env(safe-area-inset-top)) 14px 10px;
+      pointer-events: none;
+    }
+    .topbar {
+      max-width: var(--container-max);
+      margin: 0 auto;
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 12px;
+      border-radius: 15px;
+      background: var(--header-bg);
+      border: 1px solid var(--border-hairline);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+    }
+    @media (min-width: 960px) and (hover: hover) {
+      .topbar {
+        background: rgba(8, 5, 16, 0.72);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+      }
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 40px;
+    }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--btn-primary-bg);
+      border: 1px solid var(--btn-primary-border);
+      display: grid;
+      place-items: center;
+      font-family: var(--p-font-display);
+      font-weight: 800;
+      font-size: 11px;
+      color: #fff;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-family: var(--p-font-display);
+      font-weight: 700;
+      font-size: 14.5px;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+    .brand-sub {
+      font-family: var(--p-font-mono);
+      font-size: 10px;
+      color: var(--ink-muted);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .nav-links {
+      display: none;
+      align-items: center;
+      gap: 22px;
+      font-family: var(--p-font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.16em;
+      color: var(--ink-secondary);
+    }
+    .nav-links a {
+      padding: 6px 2px;
+      transition: color 0.18s ease;
+      position: relative;
+    }
+    .nav-links a:hover,
+    .nav-links a.is-active {
+      color: var(--ink-primary);
+    }
+    .nav-links a.is-active::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 1.5px;
+      background: var(--accent-primary);
+    }
+    @media (min-width: 920px) {
+      .nav-links { display: flex; }
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Interactive Pills & Buttons (minimum 44px touch ergonomics) */
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 40px;
+      padding: 0 13px;
+      border-radius: var(--radius-ctrl);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface-subtle);
+      font-family: var(--p-font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s var(--p-ease-out);
+      white-space: nowrap;
+    }
+    .pill-btn:hover {
+      border-color: var(--border-accent);
+      background: var(--accent-soft);
+    }
+    .pill-btn.primary {
+      background: var(--btn-primary-bg);
+      border-color: var(--btn-primary-border);
+      color: #fff;
+      font-weight: 700;
+    }
+    .light-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: var(--radius-pill);
+      background: #fff;
+      box-shadow: 0 0 8px currentColor;
+      transition: background 0.25s ease;
+    }
+
+    /* =========================================================================
+       DASHI-PPT LIVE OPTIONS CONSOLE
+       ========================================================================= */
+    .options-drawer {
+      position: fixed;
+      top: 72px;
+      right: 14px;
+      z-index: 75;
+      width: min(360px, calc(100vw - 28px));
+      max-height: calc(100svh - 92px);
+      overflow-y: auto;
+      padding: 18px;
+      border-radius: 18px;
+      background: rgba(10, 6, 18, 0.97);
+      border: 1px solid var(--border-accent);
+      box-shadow: 0 26px 64px rgba(0, 0, 0, 0.84);
+      display: none;
+      flex-direction: column;
+      gap: 15px;
+    }
+    .options-drawer.open { display: flex; }
+
+    .opt-group-label {
+      font-family: var(--p-font-mono);
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+    .opt-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .opt-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .opt-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+
+    .opt-chip {
+      min-height: 36px;
+      padding: 4px 8px;
+      border-radius: 9px;
+      border: 1px solid var(--border-hairline);
+      background: rgba(255, 255, 255, 0.03);
+      font-family: var(--p-font-mono);
+      font-size: 10.5px;
+      color: var(--ink-secondary);
+      transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+      text-align: center;
+    }
+    .opt-chip:hover {
+      border-color: var(--border-accent);
+      color: var(--ink-primary);
+    }
+    .opt-chip.active {
+      background: var(--accent-soft);
+      border-color: var(--border-accent);
+      color: #fff;
+      font-weight: 700;
+    }
+
+    /* =========================================================================
+       HTML-PPT DECK NAVIGATION & SPEAKER BRIEF OVERLAY
+       ========================================================================= */
+    .deck-nav {
+      position: fixed;
+      bottom: max(14px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 14px;
+      background: rgba(10, 6, 18, 0.94);
+      border: 1px solid var(--border-accent);
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.72);
+      font-family: var(--p-font-mono);
+      font-size: 11px;
+    }
+    .deck-nav.visible { display: inline-flex; }
+
+    .presenter-sheet {
+      position: fixed;
+      bottom: 70px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 62;
+      width: min(560px, calc(100vw - 28px));
+      padding: 16px 18px;
+      border-radius: 16px;
+      background: rgba(10, 6, 18, 0.96);
+      border: 1px solid var(--border-accent);
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.8);
+      display: none;
+    }
+    .presenter-sheet.open { display: block; }
+
+    /* =========================================================================
+       LAYOUT & SECTION RHYTHM
+       ========================================================================= */
+    main {
+      position: relative;
+      z-index: 10;
+    }
+    .container {
+      max-width: var(--container-max);
+      margin: 0 auto;
+      padding: 0 18px;
+    }
+    section {
+      padding: clamp(64px, 9vw, 108px) 0;
+      position: relative;
+    }
+    section + section {
+      border-top: 1px solid rgba(255, 255, 255, 0.045);
+    }
+
+    /* Minimal Surface Card (NO mobile backdrop-filter blur lag) */
+    .surface-card {
+      position: relative;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-card);
+      transition: border-color 0.25s ease, background 0.25s ease, transform 0.28s var(--p-ease-out);
+    }
+    .surface-card:hover {
+      border-color: var(--border-accent);
+      background: var(--bg-surface-elevated);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .surface-card.lift:hover {
+        transform: translateY(-3px);
+      }
+    }
+
+    /* Fine Maximalist Corner Hairline Reticle (subtle precision cue) */
+    .fine-reticle {
+      position: absolute;
+      top: 10px;
+      right: 12px;
+      font-family: var(--p-font-mono);
+      font-size: 9px;
+      letter-spacing: 0.16em;
+      color: var(--ink-muted);
+      pointer-events: none;
+      opacity: 0.65;
+    }
+
+    /* Scroll Reveal Motion (GPU-only transform + opacity) */
+    .reveal {
+      opacity: 1;
+      transform: none;
+      transition: opacity 0.6s var(--p-ease-out), transform 0.6s var(--p-ease-out);
+    }
+    .reveal-ready .reveal {
+      opacity: 0;
+      transform: translateY(18px);
+    }
+    .reveal-ready .reveal.is-in {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Section Headings */
+    .eyebrow {
+      font-family: var(--p-font-mono);
+      font-size: 11px;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--accent-primary);
+      margin-bottom: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sec-title {
+      font-family: var(--p-font-display);
+      font-weight: 800;
+      font-size: clamp(1.95rem, 5vw, 3.6rem);
+      line-height: 0.96;
+      letter-spacing: -0.03em;
+      margin: 0 0 14px;
+    }
+    .sec-lead {
+      color: var(--ink-secondary);
+      max-width: 62ch;
+      margin: 0 0 24px;
+      font-size: clamp(0.95rem, 1.3vw, 1.06rem);
+    }
+
+    /* =========================================================================
+       SLIDE 01: HERO STAGE
+       ========================================================================= */
+    .hero {
+      min-height: 100svh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding-top: 96px;
+      padding-bottom: 48px;
+      border-top: none;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 28px;
+      align-items: center;
+    }
+    @media (min-width: 960px) {
+      .hero-grid {
+        grid-template-columns: 1.24fr 0.76fr;
+        gap: 36px;
+      }
+    }
+
+    .hero-h1 {
+      font-family: var(--p-font-display);
+      font-weight: 800;
+      font-size: clamp(2.55rem, 8.2vw, 6.1rem);
+      line-height: 0.9;
+      letter-spacing: -0.04em;
+      text-transform: uppercase;
+      margin: 0;
+    }
+    .hero-h1 .outline {
+      color: transparent;
+      -webkit-text-stroke: 1.2px rgba(216, 180, 254, 0.7);
+    }
+    .hero-h1 .grad {
+      background: linear-gradient(96deg, #ffffff 8%, #d8b4fe 52%, rgb(80, 220, 255) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero-lead {
+      max-width: 55ch;
+      font-size: clamp(0.98rem, 1.38vw, 1.12rem);
+      line-height: 1.62;
+      color: var(--ink-secondary);
+      margin: 18px 0 26px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .btn-cta {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 48px;
+      padding: 0 20px;
+      border-radius: 13px;
+      font-weight: 600;
+      font-size: 14px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface-subtle);
+      transition: transform 0.22s var(--p-ease-out), border-color 0.2s ease, box-shadow 0.22s ease, background 0.2s ease;
+    }
+    .btn-cta:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-accent);
+      background: var(--accent-soft);
+    }
+    .btn-cta.solid {
+      background: var(--btn-primary-bg);
+      border-color: var(--btn-primary-border);
+      color: #fff;
+      box-shadow: 0 12px 30px var(--accent-glow);
+    }
+
+    .hero-stats {
+      margin-top: 26px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      max-width: 540px;
+    }
+    .stat-box {
+      padding: 13px 14px;
+      border-radius: 14px;
+      background: rgba(13, 8, 24, 0.78);
+      border: 1px solid var(--border-hairline);
+    }
+    .stat-k {
+      font-family: var(--p-font-mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      color: var(--ink-muted);
+    }
+    .stat-v {
+      font-family: var(--p-font-display);
+      font-size: clamp(1.05rem, 2.4vw, 1.45rem);
+      font-weight: 800;
+      margin-top: 4px;
+    }
+
+    /* Hero Telemetry Card */
+    .telemetry-card {
+      padding: 20px;
+      width: 100%;
+      max-width: 360px;
+      margin-left: auto;
+    }
+    .telemetry-list {
+      font-family: var(--p-font-mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+      display: grid;
+      gap: 9px;
+    }
+    .telemetry-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+    }
+    .telemetry-row:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    /* =========================================================================
+       TICKER RIBBON
+       ========================================================================= */
+    .ticker-strip {
+      position: relative;
+      z-index: 10;
+      border-top: 1px solid var(--border-hairline);
+      border-bottom: 1px solid var(--border-hairline);
+      background: rgba(8, 5, 14, 0.88);
+      overflow: hidden;
+      padding: 11px 0;
+    }
+    .ticker-track {
+      display: flex;
+      width: max-content;
+      font-family: var(--p-font-mono);
+      font-size: 11px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--ink-secondary);
+      animation: tmx-ticker 34s linear infinite;
+    }
+    .ticker-track span { padding: 0 20px; }
+    @keyframes tmx-ticker {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+
+    /* =========================================================================
+       SLIDE 02: DIRECT DOWNLOAD VAULT + DEVICE INSTALL GUIDE
+       ========================================================================= */
+    .device-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .device-tab {
+      min-height: 42px;
+      padding: 0 15px;
+      border-radius: var(--radius-ctrl);
+      border: 1px solid var(--border-hairline);
+      background: rgba(255, 255, 255, 0.03);
+      font-family: var(--p-font-mono);
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      transition: all 0.2s ease;
+    }
+    .device-tab.active {
+      background: var(--accent-soft);
+      border-color: var(--border-accent);
+      color: #fff;
+      font-weight: 700;
+    }
+
+    .install-strip {
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-radius: 14px;
+      background: rgba(16, 10, 29, 0.72);
+      border: 1px solid var(--border-hairline);
+      font-size: 13px;
+      color: var(--ink-secondary);
+    }
+
+    .dl-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+    @media (min-width: 740px) {
+      .dl-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .dl-card {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .dl-card.recommended {
+      border-color: var(--border-accent);
+      box-shadow: 0 0 0 1px var(--accent-soft), 0 18px 40px rgba(0, 0, 0, 0.45);
+    }
+    .dl-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .dl-title {
+      font-family: var(--p-font-display);
+      font-size: 1.18rem;
+      font-weight: 700;
+      margin: 0;
+    }
+    .dl-meta {
+      font-family: var(--p-font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      margin-top: 5px;
+    }
+    .dl-desc {
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      margin: 12px 0 0;
+    }
+    .dl-badge {
+      font-family: var(--p-font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--border-hairline);
+      background: rgba(255, 255, 255, 0.045);
+      white-space: nowrap;
+    }
+    .dl-badge.rec {
+      background: rgba(52, 211, 153, 0.14);
+      border-color: rgba(52, 211, 153, 0.45);
+      color: var(--status-good);
+    }
+    .dl-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .checksum-drawer {
+      margin-top: 14px;
+      padding: 16px;
+      border-radius: 14px;
+      background: rgba(4, 2, 10, 0.92);
+      border: 1px solid var(--border-hairline);
+      display: none;
+    }
+    .checksum-drawer.open { display: block; }
+
+    /* =========================================================================
+       SLIDE 03: FOUR PROCESSING PIPELINES + GUARDRAILS
+       ========================================================================= */
+    .modes-split {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+    @media (min-width: 900px) {
+      .modes-split { grid-template-columns: 0.88fr 1.12fr; }
+    }
+    .mode-list { display: flex; flex-direction: column; gap: 10px; }
+    .mode-btn {
+      text-align: left;
+      padding: 16px 18px;
+      border-radius: 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+    .mode-btn:hover { border-color: var(--border-accent); }
+    .mode-btn.active {
+      border-color: var(--border-accent);
+      background: var(--accent-soft);
+    }
+
+    .mode-detail {
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+    }
+    .mode-metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+      gap: 10px;
+    }
+    .metric-cell {
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(0, 0, 0, 0.36);
+      border: 1px solid var(--border-hairline);
+    }
+    .code-box {
+      margin: 0;
+      padding: 14px;
+      border-radius: 12px;
+      background: rgba(4, 2, 10, 0.92);
+      border: 1px solid var(--border-hairline);
+      font-family: var(--p-font-mono);
+      font-size: 11.5px;
+      color: #d8b4fe;
+      overflow-x: auto;
+      line-height: 1.55;
+    }
+
+    /* =========================================================================
+       SLIDE 04: DASHI-PPT VISUAL SCHEMATIC & MEMORY BENCHMARK
+       ========================================================================= */
+    .schematic-card {
+      padding: 22px;
+      display: grid;
+      gap: 22px;
+    }
+    .pipeline-flow {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+    @media (min-width: 860px) {
+      .pipeline-flow {
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+    .flow-node {
+      padding: 16px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border-hairline);
+      position: relative;
+    }
+    .flow-step {
+      font-family: var(--p-font-mono);
+      font-size: 10px;
+      color: var(--accent-primary);
+      letter-spacing: 0.16em;
+      margin-bottom: 6px;
+    }
+
+    .ram-bars {
+      display: grid;
+      gap: 12px;
+    }
+    .bar-track {
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .bar-fill {
+      height: 100%;
       border-radius: 999px;
     }
 
-    /* Reduced Motion Safety */
+    /* =========================================================================
+       SLIDE 05: WORKSTATION ARCHITECTURE BENTO
+       ========================================================================= */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+    @media (min-width: 680px) { .bento-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (min-width: 1040px) { .bento-grid { grid-template-columns: repeat(3, 1fr); } }
+
+    .bento-card {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .bento-num {
+      font-family: var(--p-font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-primary);
+      margin-bottom: 8px;
+      letter-spacing: 0.14em;
+    }
+
+    /* =========================================================================
+       SLIDE 06: FOUNDER & CONTACT SPREAD
+       ========================================================================= */
+    .contact-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 24px;
+    }
+    @media (min-width: 860px) { .contact-grid { grid-template-columns: 1fr 1fr; } }
+
+    .contact-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.36);
+      border: 1px solid var(--border-hairline);
+    }
+
     @media (prefers-reduced-motion: reduce) {
-      .marquee-track { animation: none; }
-      #preloader { transition: none; }
-      .btn-kinetic, .mode-pill, .tilt-card { transition: none; }
+      html { scroll-behavior: auto; }
+      .ticker-track { animation: none; }
+      .reveal { transition: none; opacity: 1 !important; transform: none !important; }
+      .surface-card, .btn-cta, .pill-btn { transition: none; }
     }
   </style>
 </head>
-<body class="selection:bg-purple-600 selection:text-white">
-  <div id="scrollProgressBar" aria-hidden="true"></div>
-  <!-- Preloader -->
+<body data-theme="royal" data-density="maximal" data-perf="auto">
+  <div id="scrollProgress" aria-hidden="true"></div>
+
   <div id="preloader" aria-hidden="true">
-    <div class="font-mono text-xs tracking-[0.35em] text-purple-300 uppercase">
-      TMX ENGINE // INITIALIZING 3D CHROME MATRIX
+    <div class="loader-inner">
+      <div class="loader-mark">TMX<span>.</span>HQ</div>
+      <div class="loader-sub">BIT-EXACT MEDIA ENGINE</div>
     </div>
-    <div class="font-display text-4xl sm:text-6xl font-extrabold tracking-tight text-white">
-      TMX<span class="text-purple-400">.</span>HQ
-    </div>
-    <div class="loader-bar-track">
-      <div class="loader-bar-fill" id="loaderBarFill"></div>
-    </div>
-    <div class="font-mono text-xs text-zinc-400" id="loaderPct">00%</div>
   </div>
 
-  <!-- WebGL2 Three.js Canvas (80-Link InstancedMesh Chain + 3D Glass TMX Logo + Steam + Particles) -->
   <canvas id="tmx-webgl-canvas" aria-hidden="true"></canvas>
-  <div class="cursor-aura" aria-hidden="true"></div>
-  <div class="noise-overlay" aria-hidden="true"></div>
+  <div class="ambient-layer" aria-hidden="true"></div>
+  <div class="cursor-glow" aria-hidden="true"></div>
 
-  <!-- Sticky Editorial Header -->
-  <header class="fixed top-0 inset-x-0 z-40 px-4 sm:px-8 pt-4 pointer-events-none">
-    <nav class="max-w-7xl mx-auto glass-panel rounded-2xl px-4 sm:px-6 py-3 flex items-center justify-between gap-4 pointer-events-auto">
-      <a href="#hero" class="flex items-center gap-3 group">
-        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-500 via-fuchsia-600 to-indigo-900 flex items-center justify-center font-display font-extrabold text-sm text-white shadow-lg shadow-purple-700/40 group-hover:scale-105 transition">
-          TMX
-        </div>
-        <div class="leading-tight">
-          <div class="font-display font-bold text-sm sm:text-base tracking-tight text-white">TMXManager</div>
-          <div class="font-mono text-[10px] tracking-widest uppercase text-purple-300/80">by retroplasm</div>
+  <!-- Top Navigation -->
+  <div class="topbar-wrap">
+    <header class="topbar">
+      <a href="#hero" class="brand">
+        <div class="brand-icon">TMX</div>
+        <div>
+          <div class="brand-title">TMXManager 2.0</div>
+          <div class="brand-sub">by retroplasm</div>
         </div>
       </a>
 
-      <div class="hidden md:flex items-center gap-7 text-xs font-mono uppercase tracking-[0.2em] text-zinc-300">
-        <a href="#showcase" class="hover:text-white transition">Engine Modes</a>
-        <a href="#ingredients" class="hover:text-white transition">Architecture</a>
-        <a href="#releases" class="hover:text-white transition">GitHub Drops</a>
-        <a href="#contact" class="hover:text-white transition">Contact</a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#downloads" data-nav="downloads">Downloads</a>
+        <a href="#modes" data-nav="modes">Pipelines</a>
+        <a href="#telemetry" data-nav="telemetry">Byte Spec</a>
+        <a href="#architecture" data-nav="architecture">Modules</a>
+        <a href="#contact" data-nav="contact">Contact</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="pill-btn" id="btnToggleOptions" aria-expanded="false" aria-controls="optionsDrawer">
+          <span class="light-dot" id="lightDot"></span>
+          <span>Options</span>
+        </button>
+        <a href="#downloads" class="pill-btn primary">Direct APK ↓</a>
       </div>
+    </header>
+  </div>
 
-      <div class="flex items-center gap-3">
-        <!-- Live Light Telemetry Badge -->
-        <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/50 border border-white/10 font-mono text-[11px] text-zinc-300">
-          <span id="lightTelemetryDot" class="w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_12px_#ffffff] transition-colors duration-300"></span>
-          <span id="lightTelemetryLabel">LIGHT: STUDIO WHITE</span>
-        </div>
-        <a
-          href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/tag/latest-beta"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="btn-kinetic px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-violet-700 text-xs font-mono font-bold uppercase tracking-wider text-white shadow-lg shadow-purple-900/50"
-        >
-          Get Beta
-        </a>
+  <!-- Dashi-PPT Style Interactive Options Studio -->
+  <aside id="optionsDrawer" class="options-drawer" aria-label="Site controls and device optimization">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span class="mono" style="font-size:12px;font-weight:700;letter-spacing:0.12em;">TMX CONTROL CONSOLE</span>
+      <button type="button" class="opt-chip" id="btnCloseOptions" style="min-height:30px;padding:0 10px;" aria-label="Close options">✕</button>
+    </div>
+
+    <div>
+      <div class="opt-group-label">Device Performance Tier</div>
+      <div class="opt-grid-4" id="perfModeGroup">
+        <button type="button" class="opt-chip active" data-perf="auto">Auto</button>
+        <button type="button" class="opt-chip" data-perf="lite">Phone Lite</button>
+        <button type="button" class="opt-chip" data-perf="full">Full 3D</button>
+        <button type="button" class="opt-chip" data-perf="static">2D Zero</button>
       </div>
-    </nav>
-  </header>
-
-  <!-- Main Scroll Content -->
-  <main class="relative z-10">
-    <!-- SECTION 1: HERO (Dynamic Light: Studio White + Purple Rim) -->
-    <section
-      id="hero"
-      data-light-label="STUDIO WHITE"
-      data-light-hex="#ffffff"
-      class="min-h-screen flex flex-col justify-between pt-28 pb-12 px-4 sm:px-8 max-w-7xl mx-auto"
-    >
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center my-auto py-8">
-        <div class="lg:col-span-7 space-y-6">
-          <div class="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full glass-panel font-mono text-[11px] tracking-[0.22em] uppercase text-purple-200 hero-reveal">
-            <span class="w-2 h-2 rounded-full bg-purple-400 animate-pulse"></span>
-            Android MediaCodec • Lemur MV3 • 20 GB File.slice()
-          </div>
-
-          <h1 class="font-display font-extrabold uppercase tracking-tighter leading-[0.88] text-[clamp(3.1rem,9vw,7.4rem)]">
-            <span class="word-mask"><span class="word-inner hero-word text-white">PRESERVE</span></span><br />
-            <span class="word-mask"><span class="word-inner hero-word bg-gradient-to-r from-purple-300 via-fuchsia-400 to-cyan-300 bg-clip-text text-transparent">EVERY</span></span>
-            <span class="word-mask"><span class="word-inner hero-word text-stroke-purple">FRAME.</span></span>
-          </h1>
-
-          <p class="max-w-xl text-base sm:text-lg text-zinc-300/95 leading-relaxed hero-reveal">
-            <strong class="text-white">TMXManager</strong> is a bit-exact Android HDR10 / Dolby Vision workstation and
-            <strong class="text-purple-300">TMX TikTok HQ Bridge</strong> companion extension. Built with real
-            <span class="font-mono text-purple-200 text-sm">MediaCodec</span>,
-            <span class="font-mono text-purple-200 text-sm">ISOBMFF Atom Inspection</span>, and bounded
-            <span class="font-mono text-purple-200 text-sm">SHA-256</span> verification — zero silent quality downgrades.
-          </p>
-
-          <div class="flex flex-wrap items-center gap-4 pt-2 hero-reveal">
-            <a
-              href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/tag/latest-beta"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="btn-kinetic inline-flex items-center gap-3 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-purple-600 via-fuchsia-600 to-violet-700 font-semibold text-sm sm:text-base text-white shadow-xl shadow-purple-900/50"
-            >
-              <span>Download Latest APK + Extension</span>
-              <span aria-hidden="true">→</span>
-            </a>
-            <a
-              href="#showcase"
-              class="btn-kinetic inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl glass-panel font-semibold text-sm sm:text-base text-purple-100 hover:text-white"
-            >
-              <span>Explore 4 Engine Modes</span>
-            </a>
-          </div>
-
-          <div class="grid grid-cols-3 gap-3 pt-4 max-w-lg hero-reveal">
-            <div class="glass-panel rounded-2xl p-3.5">
-              <div class="font-mono text-[10px] uppercase tracking-widest text-purple-300/80">Chain Draw Calls</div>
-              <div class="font-display text-xl sm:text-2xl font-extrabold text-white mt-1">1 × 80</div>
-            </div>
-            <div class="glass-panel rounded-2xl p-3.5">
-              <div class="font-mono text-[10px] uppercase tracking-widest text-purple-300/80">Slice RAM Window</div>
-              <div class="font-display text-xl sm:text-2xl font-extrabold text-white mt-1">4 MB</div>
-            </div>
-            <div class="glass-panel rounded-2xl p-3.5">
-              <div class="font-mono text-[10px] uppercase tracking-widest text-purple-300/80">Fake Telemetry</div>
-              <div class="font-display text-xl sm:text-2xl font-extrabold text-cyan-300 mt-1">0%</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Right Hero Stage Framing (3D Glass Logo + Chain live behind & around) -->
-        <div class="lg:col-span-5 flex flex-col items-end justify-end min-h-[300px] lg:min-h-[480px] pointer-events-none">
-          <div class="glass-panel rounded-2xl p-4 sm:p-5 max-w-xs w-full pointer-events-auto border-purple-400/30">
-            <div class="flex items-center justify-between font-mono text-[11px] text-purple-300 mb-2">
-              <span>LIVE 3D SCENE TELEMETRY</span>
-              <span class="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-200">WebGL2</span>
-            </div>
-            <div class="space-y-1.5 font-mono text-xs text-zinc-300">
-              <div class="flex justify-between"><span>Instanced Chain</span><span class="text-white">80 Torus Links</span></div>
-              <div class="flex justify-between"><span>Curve Spline</span><span class="text-white">CatmullRomCurve3</span></div>
-              <div class="flex justify-between"><span>Scroll Offset</span><span id="hudChainOffset" class="text-cyan-300">t = 0.000</span></div>
-              <div class="flex justify-between"><span>Surface PBR</span><span class="text-white">M:1.0 / R:0.2</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="flex items-center justify-between border-t border-white/10 pt-5 font-mono text-xs text-zinc-400">
-        <span>SCROLL TO PULL THE 80-LINK CHROME CHAIN</span>
-        <span class="hidden sm:inline">WHITE → CRIMSON → VIOLET → CYAN RGB(80,220,255)</span>
-      </div>
-    </section>
-
-    <!-- KINETIC MOTION-GRAPHIC MARQUEE -->
-    <div class="relative z-20 border-y border-purple-500/25 bg-black/75 backdrop-blur-md py-3.5 overflow-hidden">
-      <div class="marquee-track font-mono text-xs sm:text-sm uppercase tracking-[0.28em] text-purple-200/90">
-        <span class="px-6">TMXMANAGER 2.0 •</span>
-        <span class="px-6 text-white">MEDIACODEC + EGL14 •</span>
-        <span class="px-6">ISOBMFF ATOM PARSER •</span>
-        <span class="px-6 text-cyan-300">4 MB FILE.SLICE SHA-256 •</span>
-        <span class="px-6">LEMUR &amp; FIREFOX MV3 BRIDGE •</span>
-        <span class="px-6 text-rose-400">NO FAKE HDR10 SPOOFING •</span>
-        <span class="px-6">FOUNDER RETROPLASM •</span>
-        <!-- Duplicate for seamless loop -->
-        <span class="px-6">TMXMANAGER 2.0 •</span>
-        <span class="px-6 text-white">MEDIACODEC + EGL14 •</span>
-        <span class="px-6">ISOBMFF ATOM PARSER •</span>
-        <span class="px-6 text-cyan-300">4 MB FILE.SLICE SHA-256 •</span>
-        <span class="px-6">LEMUR &amp; FIREFOX MV3 BRIDGE •</span>
-        <span class="px-6 text-rose-400">NO FAKE HDR10 SPOOFING •</span>
-        <span class="px-6">FOUNDER RETROPLASM •</span>
+      <div id="perfStatusHint" class="mono" style="font-size:10px;color:var(--ink-muted);margin-top:6px;">
+        Auto-tuned for your device hardware.
       </div>
     </div>
 
-    <!-- SECTION 2: PRODUCT SHOWCASE & FLAVOR / ENGINE MODES (Dynamic Light: Crimson Red) -->
-    <section
-      id="showcase"
-      data-light-label="CRIMSON RED"
-      data-light-hex="#ff2a4b"
-      class="py-24 sm:py-32 px-4 sm:px-8 max-w-7xl mx-auto"
-    >
-      <div class="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-14 gsap-fade-up">
-        <div>
-          <div class="font-mono text-xs tracking-[0.3em] uppercase text-rose-400 mb-3">
-            01 // SCROLL-DRIVEN PRODUCT SHOWCASE &amp; ENGINE FLAVORS
-          </div>
-          <h2 class="font-display font-extrabold text-4xl sm:text-6xl lg:text-7xl tracking-tight leading-[0.95] text-white">
-            FOUR PRECISION<br />
-            <span class="bg-gradient-to-r from-rose-400 via-purple-400 to-fuchsia-300 bg-clip-text text-transparent">EXPORT FLAVORS.</span>
-          </h2>
-        </div>
-        <p class="max-w-md text-zinc-300 text-sm sm:text-base leading-relaxed">
-          Switch between TMXManager's 4 deterministic pipeline profiles. Every parameter maps directly to real Android
-          <span class="font-mono text-white">MediaCodec</span> flags and local FFmpeg rules — never misleading presets.
-        </p>
+    <div>
+      <div class="opt-group-label">Palette Theme (html-ppt)</div>
+      <div class="opt-grid-3" id="themeGroup">
+        <button type="button" class="opt-chip active" data-theme-opt="royal">Royal Purple</button>
+        <button type="button" class="opt-chip" data-theme-opt="crimson">Crimson</button>
+        <button type="button" class="opt-chip" data-theme-opt="cyan">Cyan Lab</button>
       </div>
+    </div>
 
-      <!-- Interactive Mode Selector ("Flavor" Showcase) -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div class="lg:col-span-5 flex flex-col gap-3 gsap-fade-up">
-          <button
-            type="button"
-            class="mode-pill active text-left glass-panel rounded-2xl p-5 border"
-            data-mode="mode1"
-          >
-            <div class="flex items-center justify-between">
-              <span class="font-mono text-xs uppercase tracking-widest text-purple-300">Flavor 01 • Default</span>
-              <span class="font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">0 B DELTA</span>
-            </div>
-            <div class="font-display text-xl font-bold text-white mt-1.5">Original Byte Preservation</div>
-            <p class="text-xs sm:text-sm text-zinc-300 mt-1">Streams raw untouched File bytes via 4 MB slices and DataTransfer R1 hook.</p>
-          </button>
-
-          <button
-            type="button"
-            class="mode-pill text-left glass-panel rounded-2xl p-5 border"
-            data-mode="mode2"
-          >
-            <div class="flex items-center justify-between">
-              <span class="font-mono text-xs uppercase tracking-widest text-purple-300">Flavor 02 • Studio SDR</span>
-              <span class="font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-200 border border-purple-400/30">BT.709 16M</span>
-            </div>
-            <div class="font-display text-xl font-bold text-white mt-1.5">High Quality SDR +Faststart</div>
-            <p class="text-xs sm:text-sm text-zinc-300 mt-1">Color-managed H.264 High profile with moov-before-mdat atom placement.</p>
-          </button>
-
-          <button
-            type="button"
-            class="mode-pill text-left glass-panel rounded-2xl p-5 border"
-            data-mode="mode3"
-          >
-            <div class="flex items-center justify-between">
-              <span class="font-mono text-xs uppercase tracking-widest text-rose-300">Flavor 03 • 10-Bit PQ</span>
-              <span class="font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/30">HDR10 GUARD</span>
-            </div>
-            <div class="font-display text-xl font-bold text-white mt-1.5">Genuine HDR10 HEVC Main10</div>
-            <p class="text-xs sm:text-sm text-zinc-300 mt-1">BT.2020 + ST 2084 PQ with MaxCLL/MaxFALL — refuses SDR-to-HDR faking.</p>
-          </button>
-
-          <button
-            type="button"
-            class="mode-pill text-left glass-panel rounded-2xl p-5 border"
-            data-mode="mode4"
-          >
-            <div class="flex items-center justify-between">
-              <span class="font-mono text-xs uppercase tracking-widest text-cyan-300">Flavor 04 • Custom Lab</span>
-              <span class="font-mono text-[11px] px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">UP TO 120 FPS</span>
-            </div>
-            <div class="font-display text-xl font-bold text-white mt-1.5">Custom Codec &amp; Frame Synthesis</div>
-            <p class="text-xs sm:text-sm text-zinc-300 mt-1">Manual 8–30+ Mbps bitrate, H.264/HEVC/AV1, and genuine minterpolate motion.</p>
-          </button>
-        </div>
-
-        <!-- Live Interactive Flavor Inspector Panel -->
-        <div class="lg:col-span-7 glass-panel rounded-3xl p-6 sm:p-8 flex flex-col justify-between gap-6 gsap-fade-up">
-          <div>
-            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-              <div>
-                <div class="font-mono text-xs uppercase tracking-widest text-purple-300" id="modeInspectorEyebrow">MODE 01 SPECIFICATION</div>
-                <h3 class="font-display text-2xl sm:text-3xl font-extrabold text-white mt-1" id="modeInspectorTitle">Original Byte Preservation</h3>
-              </div>
-              <span class="font-mono text-xs px-3 py-1.5 rounded-xl bg-white/5 border border-white/15 text-emerald-300" id="modeInspectorBadge">
-                BIT-EXACT VERIFIED
-              </span>
-            </div>
-
-            <p class="text-zinc-300 text-sm sm:text-base leading-relaxed mt-5" id="modeInspectorDesc">
-              Locks the user's original file read-only via File.slice(). Computes full-file SHA-256 in 4 MB RAM windows and attaches the exact File handle onto TikTok Studio using DataTransfer — zero re-encoding before transfer.
-            </p>
-
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-6" id="modeMetricsGrid">
-              <div class="rounded-2xl bg-black/45 border border-white/10 p-4">
-                <div class="font-mono text-[10px] uppercase text-zinc-400">Codec Path</div>
-                <div class="font-mono text-sm font-bold text-white mt-1" id="mCodec">Passthrough (Copy)</div>
-              </div>
-              <div class="rounded-2xl bg-black/45 border border-white/10 p-4">
-                <div class="font-mono text-[10px] uppercase text-zinc-400">Color Space</div>
-                <div class="font-mono text-sm font-bold text-white mt-1" id="mColor">Source Preserved</div>
-              </div>
-              <div class="rounded-2xl bg-black/45 border border-white/10 p-4">
-                <div class="font-mono text-[10px] uppercase text-zinc-400">Frame Timing</div>
-                <div class="font-mono text-sm font-bold text-white mt-1" id="mFps">Original VFR/CFR</div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div class="font-mono text-[11px] uppercase tracking-widest text-purple-300 mb-2">Exact Pipeline Command / Verification Contract</div>
-            <pre class="rounded-2xl bg-black/70 border border-purple-500/25 p-4 font-mono text-xs text-purple-200 overflow-x-auto" id="modeCliCode"># Mode 1: Original Preservation — zero transcode
-sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
-          </div>
-        </div>
+    <div>
+      <div class="opt-group-label">3D Chrome Light Rig</div>
+      <div class="opt-grid-4" id="lightColorGroup">
+        <button type="button" class="opt-chip active" data-light="auto">Scroll</button>
+        <button type="button" class="opt-chip" data-light="white">White</button>
+        <button type="button" class="opt-chip" data-light="crimson">Red</button>
+        <button type="button" class="opt-chip" data-light="cyan">Cyan</button>
       </div>
-    </section>
+    </div>
 
-    <!-- SECTION 3: INGREDIENT HIGHLIGHTS / CORE ARCHITECTURE (Dynamic Light: Vibrant Purple) -->
-    <section
-      id="ingredients"
-      data-light-label="ELECTRIC PURPLE"
-      data-light-hex="#a855f7"
-      class="py-24 sm:py-32 px-4 sm:px-8 max-w-7xl mx-auto"
-    >
-      <div class="mb-14 gsap-fade-up">
-        <div class="font-mono text-xs tracking-[0.3em] uppercase text-purple-400 mb-3">
-          02 // TECHNICAL INGREDIENT HIGHLIGHTS
-        </div>
-        <h2 class="font-display font-extrabold text-4xl sm:text-6xl lg:text-7xl tracking-tight leading-[0.95] text-white">
-          ENGINEERED FROM<br />
-          <span class="bg-gradient-to-r from-purple-300 via-fuchsia-400 to-indigo-400 bg-clip-text text-transparent">PURE MEDIA ATOMS.</span>
-        </h2>
+    <div>
+      <div class="opt-group-label">Visual Density</div>
+      <div class="opt-grid-2" id="densityGroup">
+        <button type="button" class="opt-chip" data-density-opt="minimal">Pure Minimal</button>
+        <button type="button" class="opt-chip active" data-density-opt="maximal">Fine Maximalist</button>
       </div>
+    </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-        <article class="glass-panel tilt-card rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
-          <div>
-            <div class="w-11 h-11 rounded-2xl bg-purple-600/25 border border-purple-400/40 flex items-center justify-center font-mono font-bold text-purple-200 mb-5">01</div>
-            <h3 class="font-display text-xl font-bold text-white">ISOBMFF &amp; EBML Atom Lab</h3>
-            <p class="text-sm text-zinc-300 mt-2.5 leading-relaxed">
-              Parses <span class="font-mono text-purple-200">ftyp, mvhd, tkhd, stts, stss, stsd, hvcC, avcC, dvcC, colr, clli, mdcv</span> directly from binary slices without trusting guessed MIME headers.
-            </p>
-          </div>
-          <div class="font-mono text-[11px] text-purple-300/90 border-t border-white/10 pt-3">VERIFIED IN BRIDGE-ENGINE.JS</div>
-        </article>
+    <div>
+      <div class="opt-group-label">Presentation Deck Mode</div>
+      <div class="opt-grid-2" id="deckToggleGroup">
+        <button type="button" class="opt-chip active" data-deck="off">Standard Scroll</button>
+        <button type="button" class="opt-chip" data-deck="on">Deck Bar (←/→)</button>
+      </div>
+    </div>
+  </aside>
 
-        <article class="glass-panel tilt-card rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
-          <div>
-            <div class="w-11 h-11 rounded-2xl bg-fuchsia-600/25 border border-fuchsia-400/40 flex items-center justify-center font-mono font-bold text-fuchsia-200 mb-5">02</div>
-            <h3 class="font-display text-xl font-bold text-white">4 MB Bounded SHA-256</h3>
-            <p class="text-sm text-zinc-300 mt-2.5 leading-relaxed">
-              Incremental <span class="font-mono text-fuchsia-200">Sha256Stream</span> digests multi-gigabyte videos in 4 MB windows up to the 20 GB architecture ceiling without Android OOM crashes.
-            </p>
-          </div>
-          <div class="font-mono text-[11px] text-fuchsia-300/90 border-t border-white/10 pt-3">TESTED ON LEMUR 8 GB RAM</div>
-        </article>
+  <!-- HTML-PPT Slide Deck Controls + Speaker Summary -->
+  <div id="deckNav" class="deck-nav" aria-label="Slide deck controls">
+    <button type="button" class="opt-chip" id="deckPrev" style="min-height:30px;padding:0 10px;" aria-label="Previous slide">←</button>
+    <span id="deckCounter" class="tabular" style="padding:0 4px;">01 / 06</span>
+    <button type="button" class="opt-chip" id="deckNext" style="min-height:30px;padding:0 10px;" aria-label="Next slide">→</button>
+    <button type="button" class="opt-chip" id="btnPresenterNotes" style="min-height:30px;padding:0 10px;" aria-label="Toggle presenter brief">Brief [S]</button>
+  </div>
 
-        <article class="glass-panel tilt-card rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
-          <div>
-            <div class="w-11 h-11 rounded-2xl bg-rose-600/25 border border-rose-400/40 flex items-center justify-center font-mono font-bold text-rose-200 mb-5">03</div>
-            <h3 class="font-display text-xl font-bold text-white">Android Hardware Codec Lab</h3>
-            <p class="text-sm text-zinc-300 mt-2.5 leading-relaxed">
-              Live <span class="font-mono text-rose-200">MediaCodecList</span> &amp; <span class="font-mono text-rose-200">EGL14</span> pipeline probing, EXIF-preserving Image Lab, and NIST self-test terminal.
-            </p>
-          </div>
-          <div class="font-mono text-[11px] text-rose-300/90 border-t border-white/10 pt-3">NATIVE KOTLIN + COMPOSE</div>
-        </article>
+  <div id="presenterSheet" class="presenter-sheet" role="dialog" aria-label="Slide presenter summary">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <span class="mono" style="font-size:10.5px;color:var(--accent-primary);letter-spacing:0.15em;">SLIDE BRIEF</span>
+      <button type="button" class="opt-chip" id="btnClosePresenter" style="min-height:26px;padding:0 8px;">✕</button>
+    </div>
+    <p id="presenterText" style="margin:0;font-size:13px;color:var(--ink-secondary);line-height:1.55;"></p>
+  </div>
 
-        <article class="glass-panel tilt-card rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
-          <div>
-            <div class="w-11 h-11 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center font-mono font-bold text-cyan-200 mb-5">04</div>
-            <h3 class="font-display text-xl font-bold text-white">Lemur &amp; Firefox MV3 Bridge</h3>
-            <p class="text-sm text-zinc-300 mt-2.5 leading-relaxed">
-              Shadow-DOM file input discovery on <span class="font-mono text-cyan-200">/tiktokstudio/upload</span>, collapsible Liquid Glass HUD, and HTTP 416 resumable chunking.
+  <main>
+    <!-- SLIDE 01: COVER POSTER -->
+    <section id="hero" class="hero" data-slide="0" data-light="white"
+      data-brief="TMXManager pairs a bit-exact Android MediaCodec & HDR10 workstation with the Lemur/Firefox MV3 TikTok HQ Bridge — built for phones first with zero fake specs.">
+      <div class="container">
+        <div class="hero-grid">
+          <div class="reveal">
+            <div class="eyebrow">
+              <span>TMXMANAGER 2.0 • ANDROID + EXTENSION BRIDGE</span>
+            </div>
+            <h1 class="hero-h1">
+              <span class="grad">PRESERVE</span><br />
+              EVERY<br />
+              <span class="outline">FRAME.</span>
+            </h1>
+            <p class="hero-lead">
+              Bit-exact Android <strong style="color:#fff;">MediaCodec</strong> &amp; <strong style="color:#d8b4fe;">HDR10 / ISOBMFF</strong> workstation paired with the <strong style="color:#fff;">TMX TikTok HQ Bridge</strong> for Lemur Browser and Firefox. Engineered for smooth 60 FPS on phones and desktop alike.
             </p>
+            <div class="cta-row">
+              <a
+                href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/download/latest-beta/TMXManager-Beta-debug.apk"
+                class="btn-cta solid"
+                data-asset-link="TMXManager-Beta-debug.apk"
+              >
+                <span>Direct Download APK</span>
+                <span aria-hidden="true">↓</span>
+              </a>
+              <a href="#downloads" class="btn-cta">
+                <span>All Device Packages (.ZIP / .CRX / .XPI)</span>
+              </a>
+            </div>
+
+            <div class="hero-stats tabular">
+              <div class="stat-box">
+                <div class="stat-k">Chain Mesh</div>
+                <div class="stat-v">1 × 80</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-k">SHA-256 RAM</div>
+                <div class="stat-v">4 MB</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-k">Fake Specs</div>
+                <div class="stat-v" style="color:var(--accent-secondary);">0%</div>
+              </div>
+            </div>
           </div>
-          <div class="font-mono text-[11px] text-cyan-300/90 border-t border-white/10 pt-3">ZERO TELEMETRY / REDACTED</div>
-        </article>
+
+          <div class="reveal">
+            <div class="surface-card telemetry-card">
+              <span class="fine-reticle">SYS // LIVE</span>
+              <div class="mono" style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--accent-primary);margin-bottom:14px;padding-right:54px;">
+                <span>DEVICE TELEMETRY</span>
+              </div>
+              <div class="telemetry-list tabular">
+                <div class="telemetry-row">
+                  <span>Detected Client</span>
+                  <strong id="statDevice" style="color:#fff;">—</strong>
+                </div>
+                <div class="telemetry-row">
+                  <span>Graphics Tier</span>
+                  <strong id="deviceTierTag" style="color:var(--accent-primary);">DETECTING</strong>
+                </div>
+                <div class="telemetry-row">
+                  <span>Chain Offset</span>
+                  <strong id="statChain" style="color:var(--accent-secondary);">t = 0.000</strong>
+                </div>
+                <div class="telemetry-row">
+                  <span>Chrome PBR</span>
+                  <strong style="color:#fff;">M:1.0 • R:0.2</strong>
+                </div>
+                <div class="telemetry-row">
+                  <span>Founder &amp; Maker</span>
+                  <strong style="color:#d8b4fe;">retroplasm</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- SECTION 4: GITHUB RELEASES & DISTRIBUTION (Dynamic Light: Cyan rgb(80, 220, 255)) -->
-    <section
-      id="releases"
-      data-light-label="CYAN RGB(80,220,255)"
-      data-light-hex="#50dcff"
-      class="py-24 sm:py-32 px-4 sm:px-8 max-w-7xl mx-auto"
-    >
-      <div class="glass-panel rounded-[2rem] p-7 sm:p-12 border-cyan-400/30 gsap-fade-up">
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div class="lg:col-span-7 space-y-5">
-            <div class="font-mono text-xs tracking-[0.3em] uppercase text-cyan-300">
-              03 // GITHUB CI/CD RELEASES &amp; PACKAGED ARTIFACTS
-            </div>
-            <h2 class="font-display font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight text-white">
-              SHIPPED VIA GITHUB.<br />
-              <span class="text-cyan-300">VERIFIED WITH SHA256SUMS.</span>
-            </h2>
-            <p class="text-zinc-300 text-sm sm:text-base leading-relaxed">
-              Every commit compiles the Android debug/release APK alongside multi-target MV3 extension archives for
-              <strong>Lemur Browser (ZIP / CRX3)</strong>, <strong>Chrome</strong>, and <strong>Firefox Android (XPI)</strong>.
-              Notice how the 3D chrome chain right now reflects <span class="font-mono text-cyan-300">rgb(80, 220, 255)</span> cyan studio light!
-            </p>
+    <!-- TICKER -->
+    <div class="ticker-strip" aria-hidden="true">
+      <div class="ticker-track">
+        <span>DIRECT APK &amp; EXTENSION RELEASES •</span>
+        <span style="color:#fff;">ANDROID MEDIACODEC + EGL14 •</span>
+        <span>4 MB FILE.SLICE SHA-256 •</span>
+        <span style="color:var(--accent-secondary);">LEMUR MV3 + FIREFOX XPI •</span>
+        <span>ISOBMFF &amp; EBML ATOM LAB •</span>
+        <span style="color:#d8b4fe;">FOUNDER RETROPLASM •</span>
+        <span>DIRECT APK &amp; EXTENSION RELEASES •</span>
+        <span style="color:#fff;">ANDROID MEDIACODEC + EGL14 •</span>
+        <span>4 MB FILE.SLICE SHA-256 •</span>
+        <span style="color:var(--accent-secondary);">LEMUR MV3 + FIREFOX XPI •</span>
+        <span>ISOBMFF &amp; EBML ATOM LAB •</span>
+        <span style="color:#d8b4fe;">FOUNDER RETROPLASM •</span>
+      </div>
+    </div>
 
-            <div class="flex flex-wrap gap-3 pt-2">
+    <!-- SLIDE 02: DIRECT DOWNLOAD VAULT -->
+    <section id="downloads" data-slide="1" data-light="crimson"
+      data-brief="Every build artifact in the latest-beta GitHub Release is directly downloadable with zero intermediate redirects, auto-filtered to your device plus SHA256SUMS.txt verification.">
+      <div class="container">
+        <div class="reveal">
+          <div class="eyebrow" style="color:#ff6b81;">01 // DIRECT DOWNLOAD VAULT</div>
+          <h2 class="sec-title">GET THE APP &amp; BRIDGE FILES.</h2>
+          <p class="sec-lead">
+            Filter by your hardware for direct one-tap downloads straight from <span class="mono" style="color:#fff;">releases/download/latest-beta/</span>, backed by automated SHA-256 checksums.
+          </p>
+
+          <div class="device-tabs" role="tablist" aria-label="Target device filter">
+            <button type="button" class="device-tab active" data-device="all">All Devices</button>
+            <button type="button" class="device-tab" data-device="android">Android Phone</button>
+            <button type="button" class="device-tab" data-device="lemur">Lemur Browser</button>
+            <button type="button" class="device-tab" data-device="firefox">Firefox / Android</button>
+            <button type="button" class="device-tab" data-device="desktop">Chrome / Desktop</button>
+          </div>
+
+          <div class="install-strip" id="installGuideStrip">
+            <span id="installGuideText">Showing every release artifact: Android APK, Lemur MV3 (.ZIP/.CRX), Firefox (.XPI), and SHA-256 ledger.</span>
+            <span id="releaseLiveStatus" class="mono" style="font-size:11px;color:var(--ink-muted);">Checking live GitHub Release metadata...</span>
+          </div>
+        </div>
+
+        <div class="dl-grid reveal" id="downloadGrid">
+          <!-- 1. Android APK -->
+          <article class="surface-card lift dl-card recommended" data-targets="android all">
+            <span class="fine-reticle">01 / APK</span>
+            <div>
+              <div class="dl-head">
+                <div>
+                  <h3 class="dl-title">TMXManager Beta APK</h3>
+                  <div class="dl-meta" data-asset-meta="TMXManager-Beta-debug.apk">TMXManager-Beta-debug.apk • Android 7.0+ (API 24+)</div>
+                </div>
+                <span class="dl-badge rec">ANDROID APK</span>
+              </div>
+              <p class="dl-desc">
+                Kotlin &amp; Jetpack Compose HDR10/Dolby Vision workstation, MediaCodecList profiler, ISOBMFF Inspector, EXIF Image Lab, Developer Terminal, and built-in extension exporter.
+              </p>
+            </div>
+            <div class="dl-actions" id="apkActionsRow">
+              <a
+                href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/download/latest-beta/TMXManager-Beta-debug.apk"
+                class="btn-cta solid"
+                style="min-height:42px;padding:0 16px;font-size:13px;"
+                data-asset-link="TMXManager-Beta-debug.apk"
+              >
+                Direct Download .APK ↓
+              </a>
+              <span class="dl-meta" style="margin:0;">Signed Beta Build</span>
+            </div>
+          </article>
+
+          <!-- 2. Lemur Browser -->
+          <article class="surface-card lift dl-card" data-targets="lemur android desktop all">
+            <span class="fine-reticle">02 / MV3</span>
+            <div>
+              <div class="dl-head">
+                <div>
+                  <h3 class="dl-title">TikTok HQ Bridge — Lemur &amp; Chrome</h3>
+                  <div class="dl-meta" data-asset-meta="tmx-tiktok-hq-bridge-lemur.zip">tmx-tiktok-hq-bridge-lemur.zip • Chromium MV3</div>
+                </div>
+                <span class="dl-badge" style="color:var(--accent-secondary);border-color:rgba(80,220,255,0.4);">LEMUR / CHROME</span>
+              </div>
+              <p class="dl-desc">
+                Exact-route integration on <code style="color:#fff;">/tiktokstudio/upload</code> with DataTransfer R1 passthrough, Shadow DOM HUD, and 4 MB File.slice() SHA-256 verification.
+              </p>
+            </div>
+            <div class="dl-actions">
+              <a
+                href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/download/latest-beta/tmx-tiktok-hq-bridge-lemur.zip"
+                class="btn-cta solid"
+                style="min-height:42px;padding:0 16px;font-size:13px;"
+                data-asset-link="tmx-tiktok-hq-bridge-lemur.zip"
+              >
+                Download .ZIP ↓
+              </a>
+              <a
+                href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/download/latest-beta/tmx-tiktok-hq-bridge-lemur.crx"
+                class="btn-cta"
+                style="min-height:42px;padding:0 14px;font-size:12.5px;"
+                data-asset-link="tmx-tiktok-hq-bridge-lemur.crx"
+              >
+                Download .CRX ↓
+              </a>
+            </div>
+          </article>
+
+          <!-- 3. Firefox XPI -->
+          <article class="surface-card lift dl-card" data-targets="firefox android desktop all">
+            <span class="fine-reticle">03 / XPI</span>
+            <div>
+              <div class="dl-head">
+                <div>
+                  <h3 class="dl-title">TikTok HQ Bridge — Firefox</h3>
+                  <div class="dl-meta" data-asset-meta="tmx-tiktok-hq-bridge.xpi">tmx-tiktok-hq-bridge.xpi • Gecko / Fenix MV3</div>
+                </div>
+                <span class="dl-badge" style="color:#d8b4fe;border-color:rgba(216,180,254,0.4);">FIREFOX .XPI</span>
+              </div>
+              <p class="dl-desc">
+                Firefox Desktop &amp; Firefox Android package featuring strict zero-telemetry manifest compliance, sequential resumable upload checks, and binary atom inspection.
+              </p>
+            </div>
+            <div class="dl-actions">
+              <a
+                href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/download/latest-beta/tmx-tiktok-hq-bridge.xpi"
+                class="btn-cta solid"
+                style="min-height:42px;padding:0 16px;font-size:13px;"
+                data-asset-link="tmx-tiktok-hq-bridge.xpi"
+              >
+                Direct Download .XPI ↓
+              </a>
+              <a
+                href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/download/latest-beta/tmx-tiktok-hq-bridge.zip"
+                class="btn-cta"
+                style="min-height:42px;padding:0 14px;font-size:12.5px;"
+                data-asset-link="tmx-tiktok-hq-bridge.zip"
+              >
+                Source .ZIP ↓
+              </a>
+            </div>
+          </article>
+
+          <!-- 4. Verification Ledger -->
+          <article class="surface-card lift dl-card" data-targets="android lemur firefox desktop all">
+            <span class="fine-reticle">04 / SHA</span>
+            <div>
+              <div class="dl-head">
+                <div>
+                  <h3 class="dl-title">SHA-256 Ledger &amp; Releases</h3>
+                  <div class="dl-meta" data-asset-meta="SHA256SUMS.txt">SHA256SUMS.txt • Full Release Directory</div>
+                </div>
+                <span class="dl-badge">VERIFY</span>
+              </div>
+              <p class="dl-desc">
+                Every GitHub Actions build publishes deterministic SHA-256 hashes alongside the APK, ZIP, CRX, and XPI binaries so you can audit every byte before installing.
+              </p>
+            </div>
+            <div class="dl-actions">
+              <a
+                href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/download/latest-beta/SHA256SUMS.txt"
+                class="btn-cta"
+                style="min-height:42px;padding:0 14px;font-size:12.5px;"
+                data-asset-link="SHA256SUMS.txt"
+              >
+                Download SHA256SUMS.txt ↓
+              </a>
+              <button type="button" class="btn-cta" id="btnToggleChecksum" style="min-height:42px;padding:0 14px;font-size:12.5px;">
+                Inspect Hashes
+              </button>
               <a
                 href="https://github.com/secretoplatatito-wq/Tmxmanager-/releases/tag/latest-beta"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="btn-kinetic px-6 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-400 to-purple-600 text-slate-950 font-bold text-sm"
+                class="btn-cta"
+                style="min-height:42px;padding:0 14px;font-size:12.5px;"
               >
-                Open GitHub Releases (latest-beta) ↗
+                Releases ↗
               </a>
-              <a
-                href="https://github.com/secretoplatatito-wq/Tmxmanager-"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="btn-kinetic px-6 py-3.5 rounded-2xl bg-white/5 border border-white/20 text-white font-semibold text-sm hover:bg-white/10"
-              >
-                View Source Repository ↗
-              </a>
+            </div>
+          </article>
+        </div>
+
+        <div id="checksumDrawer" class="checksum-drawer">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span class="mono" style="font-size:11px;color:var(--accent-primary);">LIVE SHA256SUMS.TXT</span>
+            <button type="button" class="opt-chip" id="btnCloseChecksum" style="min-height:28px;padding:0 10px;">Close</button>
+          </div>
+          <pre id="checksumOutput" class="code-box" style="padding:10px;max-height:200px;">Click "Inspect Hashes" to fetch latest-beta SHA256SUMS.txt directly from GitHub Releases...</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 03: FOUR PROCESSING PIPELINES -->
+    <section id="modes" data-slide="2" data-light="purple"
+      data-brief="Four honest local pipelines: Mode 1 preserves original bytes identically, Mode 2 targets clean BT.709 +faststart SDR, Mode 3 enforces genuine 10-bit PQ HDR10 without fake upconversion, and Mode 4 unlocks custom bitrate & motion.">
+      <div class="container">
+        <div class="reveal">
+          <div class="eyebrow">02 // FOUR HONEST PROCESSING MODES</div>
+          <h2 class="sec-title">CHOOSE YOUR PIPELINE.</h2>
+          <p class="sec-lead">No fabricated HDR flags or unverified server-bypass myths—each mode declares its exact codec, colorimetry, and guardrail.</p>
+        </div>
+
+        <div class="modes-split reveal">
+          <div class="mode-list" role="tablist" aria-label="Processing pipeline modes">
+            <button type="button" class="mode-btn active" data-mode="m1">
+              <div class="mono" style="font-size:10.5px;color:var(--status-good);">MODE 01 • ZERO TRANSCODE</div>
+              <div style="font-family:var(--p-font-display);font-weight:700;font-size:1.1rem;margin-top:3px;">Original Byte Preservation</div>
+            </button>
+            <button type="button" class="mode-btn" data-mode="m2">
+              <div class="mono" style="font-size:10.5px;color:#c084fc;">MODE 02 • BT.709 16M</div>
+              <div style="font-family:var(--p-font-display);font-weight:700;font-size:1.1rem;margin-top:3px;">High Quality SDR +Faststart</div>
+            </button>
+            <button type="button" class="mode-btn" data-mode="m3">
+              <div class="mono" style="font-size:10.5px;color:#ff6b81;">MODE 03 • 10-BIT PQ</div>
+              <div style="font-family:var(--p-font-display);font-weight:700;font-size:1.1rem;margin-top:3px;">Genuine HDR10 HEVC Main10</div>
+            </button>
+            <button type="button" class="mode-btn" data-mode="m4">
+              <div class="mono" style="font-size:10.5px;color:var(--accent-secondary);">MODE 04 • UP TO 120 FPS</div>
+              <div style="font-family:var(--p-font-display);font-weight:700;font-size:1.1rem;margin-top:3px;">Custom Bitrate &amp; Motion Lab</div>
+            </button>
+          </div>
+
+          <div class="surface-card mode-detail">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--border-hairline);padding-bottom:14px;">
+                <h3 id="modeTitle" style="font-family:var(--p-font-display);font-size:1.42rem;margin:0;">Original Byte Preservation</h3>
+                <span id="modeBadge" class="dl-badge rec">0 B DELTA</span>
+              </div>
+              <p id="modeDesc" style="color:var(--ink-secondary);font-size:14.5px;line-height:1.62;margin:16px 0;">
+                Streams source bytes via 4 MB File.slice() windows for SHA-256 verification and attaches the untouched File object onto TikTok Studio using DataTransfer.
+              </p>
+              <div class="mode-metrics tabular">
+                <div class="metric-cell">
+                  <div class="stat-k">Codec</div>
+                  <div id="modeCodec" class="mono" style="font-size:12.5px;margin-top:4px;font-weight:700;">Passthrough</div>
+                </div>
+                <div class="metric-cell">
+                  <div class="stat-k">Color Space</div>
+                  <div id="modeColor" class="mono" style="font-size:12.5px;margin-top:4px;font-weight:700;">Exact Source</div>
+                </div>
+                <div class="metric-cell">
+                  <div class="stat-k">Framerate</div>
+                  <div id="modeFps" class="mono" style="font-size:12.5px;margin-top:4px;font-weight:700;">Native VFR/CFR</div>
+                </div>
+              </div>
+            </div>
+            <pre id="modeCmd" class="code-box"># Mode 1: Bit-exact passthrough
+sha256_stream(file, 4_194_304) -> DataTransfer.items.add(file)</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 04: DASHI-PPT TELEMETRY SCHEMATIC & MEMORY BENCHMARK -->
+    <section id="telemetry" data-slide="3" data-light="cyan"
+      data-brief="End-to-end bounded-RAM pipeline: Android prepares handoff v2 metadata, the MV3 Bridge hashes 20 GB files in 4 MB windows using under 12 MB RAM, and sequentially verifies upload chunks.">
+      <div class="container">
+        <div class="reveal">
+          <div class="eyebrow" style="color:var(--accent-secondary);">03 // BYTE PIPELINE &amp; MEMORY ARCHITECTURE</div>
+          <h2 class="sec-title">20 GB FILES ON MOBILE RAM.</h2>
+          <p class="sec-lead">
+            Designed around Android and Lemur mobile memory limits—streaming byte-accurate verification without loading entire multi-gigabyte videos into JS heap.
+          </p>
+        </div>
+
+        <div class="surface-card schematic-card reveal">
+          <div class="pipeline-flow">
+            <div class="flow-node">
+              <div class="flow-step">STAGE 01 • ANDROID</div>
+              <strong style="display:block;margin-bottom:6px;">ISOBMFF + MediaCodec</strong>
+              <span style="font-size:13px;color:var(--ink-secondary);">Inspects <code style="color:#fff;">hvcC</code>, <code style="color:#fff;">clli</code>, <code style="color:#fff;">mdcv</code>, and exports <code style="color:#fff;">tmx-handoff-v2</code> JSON without mutating originals.</span>
+            </div>
+            <div class="flow-node">
+              <div class="flow-step">STAGE 02 • BRIDGE</div>
+              <strong style="display:block;margin-bottom:6px;">4 MB File.slice() SHA-256</strong>
+              <span style="font-size:13px;color:var(--ink-secondary);">Pure-JS incremental hashing handles files up to 20 GB smoothly with live progress &amp; instant cancel.</span>
+            </div>
+            <div class="flow-node">
+              <div class="flow-step">STAGE 03 • GUARDRAIL</div>
+              <strong style="display:block;margin-bottom:6px;">Anti-Fake HDR Check</strong>
+              <span style="font-size:13px;color:var(--ink-secondary);">Blocks fake SDR-to-HDR10 upscaling and falls back cleanly to Mode 1 if local WASM RAM ceiling triggers.</span>
+            </div>
+            <div class="flow-node">
+              <div class="flow-step">STAGE 04 • STUDIO</div>
+              <strong style="display:block;margin-bottom:6px;">Exact-Route Attach</strong>
+              <span style="font-size:13px;color:var(--ink-secondary);">Active strictly on <code style="color:#fff;">/tiktokstudio/upload</code> with DataTransfer R1 attach &amp; automatic SPA teardown.</span>
             </div>
           </div>
 
-          <div class="lg:col-span-5 space-y-3 font-mono text-xs">
-            <div class="rounded-2xl bg-black/55 border border-white/10 p-4 flex items-center justify-between">
-              <div>
-                <div class="text-white font-bold">TMXManager-Beta-debug.apk</div>
-                <div class="text-zinc-400 mt-0.5">Android App • Compose + MediaCodec</div>
+          <div class="ram-bars tabular" style="padding-top:12px;border-top:1px solid var(--border-hairline);">
+            <div class="mono" style="font-size:11px;color:var(--ink-muted);letter-spacing:0.12em;">MEMORY FOOTPRINT ON 4 GB VIDEO TARGET</div>
+            <div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;">
+                <span>TMX Streaming <code style="color:#fff;">File.slice(4 MB)</code></span>
+                <strong class="mono" style="color:var(--status-good);">~12 MB Peak Heap</strong>
               </div>
-              <span class="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-200">APK</span>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:4%;background:var(--status-good);"></div>
+              </div>
             </div>
-            <div class="rounded-2xl bg-black/55 border border-white/10 p-4 flex items-center justify-between">
-              <div>
-                <div class="text-white font-bold">tmx-tiktok-hq-bridge-lemur.zip / .crx</div>
-                <div class="text-zinc-400 mt-0.5">Lemur Mobile Chromium MV3</div>
+            <div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink-secondary);">
+                <span>Naive Full-File <code style="color:#fff;">arrayBuffer()</code></span>
+                <strong class="mono" style="color:var(--status-warn);">4,096+ MB (Tab Crash)</strong>
               </div>
-              <span class="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-200">LEMUR</span>
-            </div>
-            <div class="rounded-2xl bg-black/55 border border-white/10 p-4 flex items-center justify-between">
-              <div>
-                <div class="text-white font-bold">tmx-tiktok-hq-bridge.xpi</div>
-                <div class="text-zinc-400 mt-0.5">Firefox Desktop &amp; Android MV3</div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:94%;background:var(--status-warn);opacity:0.7;"></div>
               </div>
-              <span class="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 text-fuchsia-200">XPI</span>
-            </div>
-            <div class="rounded-2xl bg-black/55 border border-white/10 p-4 flex items-center justify-between">
-              <div>
-                <div class="text-white font-bold">SHA256SUMS.txt</div>
-                <div class="text-zinc-400 mt-0.5">Cryptographic artifact manifest</div>
-              </div>
-              <span class="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-200">SHA-256</span>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- SECTION 5: FOUNDER, MAKER & DIRECT CONTACT -->
-    <footer
-      id="contact"
-      data-light-label="STUDIO WHITE"
-      data-light-hex="#ffffff"
-      class="pt-16 pb-20 px-4 sm:px-8 max-w-7xl mx-auto border-t border-white/10"
-    >
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <div class="lg:col-span-6 space-y-4">
-          <div class="font-mono text-xs uppercase tracking-[0.28em] text-purple-400">
-            FOUNDER &amp; MAKER CREDITS
+    <!-- SLIDE 05: WORKSTATION MODULES -->
+    <section id="architecture" data-slide="4" data-light="purple"
+      data-brief="Six core engineering modules spanning native Kotlin Compose inspection, ExifInterface Image Lab, MV3 service-worker job recovery, and 1-draw-call adaptive Three.js graphics.">
+      <div class="container">
+        <div class="reveal">
+          <div class="eyebrow">04 // WORKSTATION MODULES</div>
+          <h2 class="sec-title">ZERO BLUR. ZERO BLOAT.</h2>
+        </div>
+
+        <div class="bento-grid reveal">
+          <article class="surface-card lift bento-card">
+            <div>
+              <div class="bento-num">01 / BINARY LAB</div>
+              <h3 style="font-family:var(--p-font-display);font-size:1.15rem;margin:0 0 8px;">ISOBMFF &amp; EBML Parser</h3>
+              <p style="font-size:13.5px;color:var(--ink-secondary);margin:0;">Reads <code style="color:#fff;">ftyp, mvhd, tkhd, stts, stsd, hvcC, colr, clli, mdcv</code> boxes directly from binary headers.</p>
+            </div>
+            <div class="mono" style="font-size:10.5px;color:var(--ink-muted);">MEASURED METADATA ONLY</div>
+          </article>
+
+          <article class="surface-card lift bento-card">
+            <div>
+              <div class="bento-num">02 / ANDROID ENGINE</div>
+              <h3 style="font-family:var(--p-font-display);font-size:1.15rem;margin:0 0 8px;">MediaCodec + EGL14</h3>
+              <p style="font-size:13.5px;color:var(--ink-secondary);margin:0;">Audits hardware encoder profiles, color formats, and NIST SHA-256 self-tests right on your phone.</p>
+            </div>
+            <div class="mono" style="font-size:10.5px;color:var(--ink-muted);">KOTLIN + JETPACK COMPOSE</div>
+          </article>
+
+          <article class="surface-card lift bento-card">
+            <div>
+              <div class="bento-num">03 / IMAGE LAB</div>
+              <h3 style="font-family:var(--p-font-display);font-size:1.15rem;margin:0 0 8px;">ExifInterface Studio</h3>
+              <p style="font-size:13.5px;color:var(--ink-secondary);margin:0;">Lossless PNG, Lossless/Lossy WebP, and JPEG exports with full output SHA-256 verification.</p>
+            </div>
+            <div class="mono" style="font-size:10.5px;color:var(--ink-muted);">SAF SCOPED OUTPUT</div>
+          </article>
+
+          <article class="surface-card lift bento-card">
+            <div>
+              <div class="bento-num">04 / MV3 RESILIENCE</div>
+              <h3 style="font-family:var(--p-font-display);font-size:1.15rem;margin:0 0 8px;">Wake Recovery &amp; Ledger</h3>
+              <p style="font-size:13.5px;color:var(--ink-secondary);margin:0;">Recovers interrupted MV3 jobs automatically on worker wake with redacted diagnostics export.</p>
+            </div>
+            <div class="mono" style="font-size:10.5px;color:var(--ink-muted);">NO EXTERNAL TELEMETRY</div>
+          </article>
+
+          <article class="surface-card lift bento-card">
+            <div>
+              <div class="bento-num">05 / CHUNK PLANNER</div>
+              <h3 style="font-family:var(--p-font-display);font-size:1.15rem;margin:0 0 8px;">Sequential Range Resync</h3>
+              <p style="font-size:13.5px;color:var(--ink-secondary);margin:0;">Plans 5–64 MB sequential PUT chunks capped under 1,000 parts with clean 416 Range recovery.</p>
+            </div>
+            <div class="mono" style="font-size:10.5px;color:var(--ink-muted);">HONEST 4 GB API GUARDRAIL</div>
+          </article>
+
+          <article class="surface-card lift bento-card">
+            <div>
+              <div class="bento-num">06 / 3D GRAPHICS</div>
+              <h3 style="font-family:var(--p-font-display);font-size:1.15rem;margin:0 0 8px;">1-Draw-Call Chrome Chain</h3>
+              <p style="font-size:13.5px;color:var(--ink-secondary);margin:0;">80 interlocked torus links in one <code style="color:#fff;">InstancedMesh</code> along <code style="color:#fff;">CatmullRomCurve3</code>, adaptive per device.</p>
+            </div>
+            <div class="mono" style="font-size:10.5px;color:var(--ink-muted);">PAUSED WHEN TAB HIDDEN</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 06: FOUNDER & CONTACT -->
+    <section id="contact" data-slide="5" data-light="white"
+      data-brief="Created by Founder & Maker retroplasm. Reach out directly via email (Retroplasmman@gmail.com), phone (61+ 09457942842 ph), or GitHub.">
+      <div class="container">
+        <div class="contact-grid reveal">
+          <div>
+            <div class="eyebrow">05 // FOUNDER &amp; MAKER</div>
+            <h2 class="sec-title">BUILT BY <span style="color:var(--accent-primary);">RETROPLASM</span>.</h2>
+            <p style="color:var(--ink-secondary);max-width:46ch;margin:0 0 20px;">
+              Built independently for creators and mobile power users who demand transparent media verification, direct APK/extension builds, and silky multi-device smoothness.
+            </p>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;" class="mono">
+              <span class="pill-btn" style="cursor:default;">FOUNDER: <strong style="color:#fff;">retroplasm</strong></span>
+              <span class="pill-btn" style="cursor:default;">MAKER: <strong style="color:#fff;">retroplasm</strong></span>
+              <a href="https://github.com/secretoplatatito-wq/Tmxmanager-" target="_blank" rel="noopener noreferrer" class="pill-btn">GitHub Repo ↗</a>
+            </div>
           </div>
-          <h2 class="font-display font-extrabold text-3xl sm:text-5xl text-white tracking-tight">
-            CRAFTED BY <span class="text-purple-400">RETROPLASM</span>.
-          </h2>
-          <p class="text-sm sm:text-base text-zinc-400 max-w-md leading-relaxed">
-            Built independently for creators who demand transparent media engineering, clean container metadata, and honest verification from capture to studio upload.
-          </p>
-          <div class="flex flex-wrap gap-3 pt-2 font-mono text-xs">
-            <span class="px-3.5 py-2 rounded-xl glass-panel text-purple-200">FOUNDER: <strong class="text-white">retroplasm</strong></span>
-            <span class="px-3.5 py-2 rounded-xl glass-panel text-purple-200">MAKER: <strong class="text-white">retroplasm</strong></span>
+
+          <div class="surface-card" style="padding:22px;display:flex;flex-direction:column;gap:12px;">
+            <span class="fine-reticle">CONTACT</span>
+            <div class="mono" style="font-size:11px;color:var(--accent-primary);letter-spacing:0.15em;">DIRECT CHANNELS</div>
+
+            <div class="contact-row">
+              <div>
+                <div class="stat-k">Email</div>
+                <a href="mailto:Retroplasmman@gmail.com" class="mono" style="font-size:14px;color:#fff;word-break:break-all;">
+                  Retroplasmman@gmail.com
+                </a>
+              </div>
+              <button type="button" class="pill-btn copy-btn" data-copy="Retroplasmman@gmail.com">Copy</button>
+            </div>
+
+            <div class="contact-row">
+              <div>
+                <div class="stat-k">Phone (PH)</div>
+                <a href="tel:+639457942842" class="mono" style="font-size:14px;color:#fff;">
+                  61+ 09457942842 ph
+                </a>
+              </div>
+              <button type="button" class="pill-btn copy-btn" data-copy="61+ 09457942842 ph">Copy</button>
+            </div>
           </div>
         </div>
 
-        <div class="lg:col-span-6 glass-panel rounded-3xl p-6 sm:p-8 space-y-4">
-          <div class="font-mono text-xs uppercase tracking-widest text-purple-300">Direct Contact Channels</div>
-
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-black/50 border border-white/10 p-4">
-            <div>
-              <div class="font-mono text-[10px] uppercase text-zinc-400">Email</div>
-              <a href="mailto:Retroplasmman@gmail.com" class="font-mono text-sm sm:text-base text-white hover:text-purple-300 transition break-all">
-                Retroplasmman@gmail.com
-              </a>
-            </div>
-            <button
-              type="button"
-              class="copy-btn px-3 py-1.5 rounded-xl bg-purple-500/20 border border-purple-400/35 font-mono text-xs text-purple-200 hover:bg-purple-500/35 transition"
-              data-copy="Retroplasmman@gmail.com"
-            >
-              Copy Email
-            </button>
-          </div>
-
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-black/50 border border-white/10 p-4">
-            <div>
-              <div class="font-mono text-[10px] uppercase text-zinc-400">Phone (PH)</div>
-              <a href="tel:+639457942842" class="font-mono text-sm sm:text-base text-white hover:text-cyan-300 transition">
-                61+ 09457942842 ph
-              </a>
-            </div>
-            <button
-              type="button"
-              class="copy-btn px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-400/35 font-mono text-xs text-cyan-200 hover:bg-cyan-500/30 transition"
-              data-copy="61+ 09457942842 ph"
-            >
-              Copy Number
-            </button>
-          </div>
-        </div>
+        <footer style="margin-top:44px;padding-top:18px;border-top:1px solid var(--border-hairline);display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;font-family:var(--p-font-mono);font-size:11px;color:var(--ink-muted);">
+          <span>© 2026 TMXManager • Founder &amp; Maker: retroplasm</span>
+          <span>Zero Fake Telemetry • Adaptive Phone Engine • GitHub Releases</span>
+        </footer>
       </div>
-
-      <div class="mt-12 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs text-zinc-500">
-        <span>© 2026 TMXManager • Founder &amp; Maker: retroplasm</span>
-        <span>Honest Media Telemetry • Zero Fake HDR • GitHub Pages Ready</span>
-      </div>
-    </footer>
+    </section>
   </main>
 
-  <!-- GSAP + ScrollTrigger -->
-  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/gsap.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js"></script>
-
-  <!-- Three.js WebGL2 Motion Engine + Interactive UI Controller -->
   <script type="module">
     import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
 
     // -------------------------------------------------------------------------
-    // 1. Preloader & Pointer Aura
+    // 1. Curtain Dismissal + Smooth IntersectionObserver Reveals
     // -------------------------------------------------------------------------
-    const preloader = document.getElementById('preloader');
-    const loaderFill = document.getElementById('loaderBarFill');
-    const loaderPct = document.getElementById('loaderPct');
+    window.addEventListener('DOMContentLoaded', () => {
+      setTimeout(() => document.getElementById('preloader')?.classList.add('is-done'), 180);
+    });
+    setTimeout(() => document.getElementById('preloader')?.classList.add('is-done'), 1100);
 
-    let loadProgress = 0;
-    const loadTimer = setInterval(() => {
-      loadProgress = Math.min(100, loadProgress + 18);
-      if (loaderFill) loaderFill.style.width = `${loadProgress}%`;
-      if (loaderPct) loaderPct.textContent = `${String(loadProgress).padStart(2, '0')}%`;
-      if (loadProgress >= 100) {
-        clearInterval(loadTimer);
-        setTimeout(() => preloader?.classList.add('is-done'), 160);
+    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!prefersReduced && 'IntersectionObserver' in window) {
+      document.documentElement.classList.add('reveal-ready');
+      const io = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-in');
+            io.unobserve(entry.target);
+          }
+        }
+      }, { threshold: 0.08, rootMargin: '0px 0px -30px 0px' });
+      document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Adaptive Hardware Tiering (Auto / Phone Lite / Full 3D / Static 2D)
+    // -------------------------------------------------------------------------
+    const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches;
+    const deviceRam = navigator.deviceMemory || 4;
+    const cpuCores = navigator.hardwareConcurrency || 4;
+    const autoIsLite = prefersReduced || isCoarsePointer || deviceRam <= 4 || cpuCores <= 4 || window.innerWidth < 900;
+
+    let perfPreference = localStorage.getItem('tmx_perf_mode') || 'auto';
+    let lightOverride = 'auto';
+
+    function effectiveMode() {
+      if (perfPreference === 'static') return 'static';
+      if (perfPreference === 'lite') return 'lite';
+      if (perfPreference === 'full') return 'full';
+      return autoIsLite ? 'lite' : 'full';
+    }
+    function effectiveIsLite() {
+      return effectiveMode() !== 'full';
+    }
+
+    const statDeviceEl = document.getElementById('statDevice');
+    const deviceTierTag = document.getElementById('deviceTierTag');
+    const perfStatusHint = document.getElementById('perfStatusHint');
+
+    function updateDeviceLabels() {
+      const mode = effectiveMode();
+      const ua = navigator.userAgent || '';
+      const isAndroid = /Android/i.test(ua);
+      const isIos = /iPhone|iPad/i.test(ua);
+      const clientLabel = /Lemur/i.test(ua)
+        ? 'Lemur Mobile'
+        : isAndroid
+        ? 'Android Mobile'
+        : isIos
+        ? 'iOS Mobile'
+        : 'Desktop Browser';
+
+      if (statDeviceEl) statDeviceEl.textContent = clientLabel;
+      if (deviceTierTag) {
+        deviceTierTag.textContent =
+          mode === 'static' ? '2D ZERO-GPU' : mode === 'lite' ? 'PHONE LITE (60FPS)' : 'FULL 3D PBR';
       }
-    }, 55);
+      if (perfStatusHint) {
+        perfStatusHint.textContent =
+          mode === 'static'
+            ? 'Zero WebGL active: maximum battery & instant scroll.'
+            : mode === 'lite'
+            ? 'Phone Lite: capped DPR + low-poly chain for silky 60 FPS.'
+            : 'Full 3D HDR: studio PMREM chrome reflections + wisps.';
+      }
+      document.body.setAttribute('data-perf', mode);
+    }
 
-    let pointerNdcX = 0;
-    let pointerNdcY = 0;
-    window.addEventListener('pointermove', (e) => {
-      document.documentElement.style.setProperty('--mx', `${e.clientX}px`);
-      document.documentElement.style.setProperty('--my', `${e.clientY}px`);
-      pointerNdcX = (e.clientX / window.innerWidth) * 2 - 1;
-      pointerNdcY = -(e.clientY / window.innerHeight) * 2 + 1;
+    // -------------------------------------------------------------------------
+    // 3. Dashi-PPT & HTML-PPT Interactive Console + Deck Presenter
+    // -------------------------------------------------------------------------
+    const optionsDrawer = document.getElementById('optionsDrawer');
+    const btnToggleOptions = document.getElementById('btnToggleOptions');
+    const btnCloseOptions = document.getElementById('btnCloseOptions');
+
+    function setOptionsOpen(open) {
+      optionsDrawer?.classList.toggle('open', open);
+      btnToggleOptions?.setAttribute('aria-expanded', String(open));
+    }
+    btnToggleOptions?.addEventListener('click', () => setOptionsOpen(!optionsDrawer?.classList.contains('open')));
+    btnCloseOptions?.addEventListener('click', () => setOptionsOpen(false));
+
+    document.querySelectorAll('#perfModeGroup .opt-chip').forEach((chip) => {
+      chip.classList.toggle('active', chip.dataset.perf === perfPreference);
+      chip.addEventListener('click', () => {
+        perfPreference = chip.dataset.perf;
+        localStorage.setItem('tmx_perf_mode', perfPreference);
+        document.querySelectorAll('#perfModeGroup .opt-chip').forEach((c) => c.classList.toggle('active', c === chip));
+        updateDeviceLabels();
+        applyRendererTier();
+      });
+    });
+
+    const savedTheme = localStorage.getItem('tmx_theme') || 'royal';
+    document.body.setAttribute('data-theme', savedTheme);
+    document.querySelectorAll('#themeGroup .opt-chip').forEach((chip) => {
+      chip.classList.toggle('active', chip.dataset.themeOpt === savedTheme);
+      chip.addEventListener('click', () => {
+        const t = chip.dataset.themeOpt;
+        document.body.setAttribute('data-theme', t);
+        localStorage.setItem('tmx_theme', t);
+        document.querySelectorAll('#themeGroup .opt-chip').forEach((c) => c.classList.toggle('active', c === chip));
+      });
+    });
+
+    document.querySelectorAll('#lightColorGroup .opt-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        lightOverride = chip.dataset.light;
+        document.querySelectorAll('#lightColorGroup .opt-chip').forEach((c) => c.classList.toggle('active', c === chip));
+        updateScrollState();
+      });
+    });
+
+    const savedDensity = localStorage.getItem('tmx_density') || 'maximal';
+    document.body.setAttribute('data-density', savedDensity);
+    document.querySelectorAll('#densityGroup .opt-chip').forEach((chip) => {
+      chip.classList.toggle('active', chip.dataset.densityOpt === savedDensity);
+      chip.addEventListener('click', () => {
+        document.body.setAttribute('data-density', chip.dataset.densityOpt);
+        localStorage.setItem('tmx_density', chip.dataset.densityOpt);
+        document.querySelectorAll('#densityGroup .opt-chip').forEach((c) => c.classList.toggle('active', c === chip));
+      });
+    });
+
+    const deckNav = document.getElementById('deckNav');
+    const presenterSheet = document.getElementById('presenterSheet');
+    const presenterText = document.getElementById('presenterText');
+    const slides = Array.from(document.querySelectorAll('section[data-slide]'));
+    const navAnchors = Array.from(document.querySelectorAll('.nav-links a[data-nav]'));
+    let activeSlideIdx = 0;
+
+    function syncSlideIndicators(idx) {
+      activeSlideIdx = idx;
+      const counter = document.getElementById('deckCounter');
+      if (counter) {
+        counter.textContent = `${String(idx + 1).padStart(2, '0')} / ${String(slides.length).padStart(2, '0')}`;
+      }
+      if (presenterText && slides[idx]) {
+        presenterText.textContent = slides[idx].dataset.brief || '';
+      }
+      const activeId = slides[idx]?.id;
+      navAnchors.forEach((a) => a.classList.toggle('is-active', a.dataset.nav === activeId));
+    }
+
+    function jumpSlide(delta) {
+      const next = Math.max(0, Math.min(slides.length - 1, activeSlideIdx + delta));
+      syncSlideIndicators(next);
+      slides[next]?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth' });
+    }
+
+    document.querySelectorAll('#deckToggleGroup .opt-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const on = chip.dataset.deck === 'on';
+        deckNav?.classList.toggle('visible', on);
+        if (!on) presenterSheet?.classList.remove('open');
+        document.querySelectorAll('#deckToggleGroup .opt-chip').forEach((c) => c.classList.toggle('active', c === chip));
+      });
+    });
+    document.getElementById('deckPrev')?.addEventListener('click', () => jumpSlide(-1));
+    document.getElementById('deckNext')?.addEventListener('click', () => jumpSlide(1));
+    document.getElementById('btnPresenterNotes')?.addEventListener('click', () => {
+      presenterSheet?.classList.toggle('open');
+      syncSlideIndicators(activeSlideIdx);
+    });
+    document.getElementById('btnClosePresenter')?.addEventListener('click', () => presenterSheet?.classList.remove('open'));
+
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+      if (e.key === 'o' || e.key === 'O') setOptionsOpen(!optionsDrawer?.classList.contains('open'));
+      if (e.key === 'Escape') {
+        setOptionsOpen(false);
+        presenterSheet?.classList.remove('open');
+      }
+      if (deckNav?.classList.contains('visible')) {
+        if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+          e.preventDefault();
+          jumpSlide(1);
+        } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          e.preventDefault();
+          jumpSlide(-1);
+        } else if (e.key === 's' || e.key === 'S') {
+          presenterSheet?.classList.toggle('open');
+        }
+      }
+    });
+
+    // Touch swipe slide navigation when Presentation Deck Mode is enabled
+    let touchStartX = 0;
+    let touchStartY = 0;
+    window.addEventListener('touchstart', (e) => {
+      if (!deckNav?.classList.contains('visible') || e.touches.length !== 1) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+    window.addEventListener('touchend', (e) => {
+      if (!deckNav?.classList.contains('visible') || e.changedTouches.length !== 1) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) > 68 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        jumpSlide(dx < 0 ? 1 : -1);
+      }
     }, { passive: true });
 
+    if ('IntersectionObserver' in window) {
+      const slideIo = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const idx = Number(entry.target.dataset.slide || 0);
+            syncSlideIndicators(idx);
+          }
+        }
+      }, { threshold: 0.4 });
+      slides.forEach((s) => slideIo.observe(s));
+    }
+
     // -------------------------------------------------------------------------
-    // 2. Interactive Mode ("Flavor") Switcher & Clipboard Buttons
+    // 4. Device Compatibility Filter + Live Release Metadata + Checksum Viewer
     // -------------------------------------------------------------------------
-    const FLAVORS = {
-      mode1: {
-        eyebrow: 'MODE 01 SPECIFICATION',
+    const DEVICE_GUIDES = {
+      all: 'Showing every release artifact: Android APK, Lemur MV3 (.ZIP/.CRX), Firefox (.XPI), and SHA-256 ledger.',
+      android: 'Android Phone: Download TMXManager-Beta-debug.apk directly and enable "Install unknown apps" when prompted.',
+      lemur: 'Lemur Browser: Download .CRX (or .ZIP), open Lemur Extensions → turn on Developer Mode → Load package.',
+      firefox: 'Firefox / Android: Install tmx-tiktok-hq-bridge.xpi or load via Firefox Add-on Developer / about:debugging.',
+      desktop: 'Chrome / Desktop: Download the .ZIP extension, extract locally, and click "Load unpacked" at chrome://extensions.'
+    };
+
+    function detectInitialDeviceTab() {
+      const ua = navigator.userAgent || '';
+      const brands = (navigator.userAgentData?.brands || []).map((b) => b.brand).join(' ');
+      if (/Lemur/i.test(ua + ' ' + brands)) return 'lemur';
+      if (/Firefox|Fenix/i.test(ua)) return 'firefox';
+      if (/Android/i.test(ua)) return 'android';
+      return 'all';
+    }
+
+    function selectDeviceTab(target) {
+      document.querySelectorAll('.device-tab').forEach((t) => t.classList.toggle('active', t.dataset.device === target));
+      document.querySelectorAll('#downloadGrid .dl-card').forEach((card) => {
+        const list = (card.dataset.targets || '').split(' ');
+        card.style.display = target === 'all' || list.includes(target) ? 'flex' : 'none';
+      });
+      const guideEl = document.getElementById('installGuideText');
+      if (guideEl) guideEl.textContent = DEVICE_GUIDES[target] || DEVICE_GUIDES.all;
+    }
+
+    document.querySelectorAll('.device-tab').forEach((tab) => {
+      tab.addEventListener('click', () => selectDeviceTab(tab.dataset.device));
+    });
+    selectDeviceTab(detectInitialDeviceTab());
+
+    function fmtSize(bytes) {
+      if (!bytes) return '';
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    fetch('https://api.github.com/repos/secretoplatatito-wq/Tmxmanager-/releases/tags/latest-beta')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rel) => {
+        if (!rel?.assets?.length) return;
+        const statusEl = document.getElementById('releaseLiveStatus');
+        const dateStr = rel.published_at ? new Date(rel.published_at).toLocaleDateString() : 'latest';
+        if (statusEl) {
+          statusEl.textContent = `Live ${rel.tag_name} • ${rel.assets.length} verified files • ${dateStr}`;
+        }
+        const apkRow = document.getElementById('apkActionsRow');
+        for (const asset of rel.assets) {
+          document.querySelectorAll(`[data-asset-link="${asset.name}"]`).forEach((link) => {
+            if (asset.browser_download_url) link.href = asset.browser_download_url;
+          });
+          const meta = document.querySelector(`[data-asset-meta="${asset.name}"]`);
+          if (meta && asset.size) {
+            meta.textContent = `${asset.name} • ${fmtSize(asset.size)}`;
+          }
+          // Surface signed release APK if signing secrets were configured on GitHub
+          if (asset.name === 'TMXManager-Beta-release.apk' && apkRow && asset.browser_download_url) {
+            const relBtn = document.createElement('a');
+            relBtn.href = asset.browser_download_url;
+            relBtn.className = 'btn-cta';
+            relBtn.style.cssText = 'min-height:42px;padding:0 14px;font-size:12.5px;';
+            relBtn.textContent = `Signed Release .APK (${fmtSize(asset.size)}) ↓`;
+            apkRow.appendChild(relBtn);
+          }
+        }
+      })
+      .catch(() => {
+        const statusEl = document.getElementById('releaseLiveStatus');
+        if (statusEl) statusEl.textContent = 'Direct GitHub Releases URLs active.';
+      });
+
+    // Live Checksum Drawer
+    const checksumDrawer = document.getElementById('checksumDrawer');
+    const checksumOutput = document.getElementById('checksumOutput');
+    let checksumLoaded = false;
+    document.getElementById('btnToggleChecksum')?.addEventListener('click', async () => {
+      const willOpen = !checksumDrawer?.classList.contains('open');
+      checksumDrawer?.classList.toggle('open', willOpen);
+      if (willOpen && !checksumLoaded && checksumOutput) {
+        checksumOutput.textContent = 'Fetching SHA256SUMS.txt from latest-beta...';
+        try {
+          const res = await fetch('https://github.com/secretoplatatito-wq/Tmxmanager-/releases/download/latest-beta/SHA256SUMS.txt');
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          checksumOutput.textContent = await res.text();
+          checksumLoaded = true;
+        } catch {
+          checksumOutput.textContent = 'Direct browser fetch blocked by cross-origin headers on GitHub Releases attachments.\nUse "Download SHA256SUMS.txt ↓" to open/verify locally.';
+        }
+      }
+    });
+    document.getElementById('btnCloseChecksum')?.addEventListener('click', () => checksumDrawer?.classList.remove('open'));
+
+    // -------------------------------------------------------------------------
+    // 5. Processing Modes & Copy Buttons
+    // -------------------------------------------------------------------------
+    const MODES = {
+      m1: {
         title: 'Original Byte Preservation',
-        badge: 'BIT-EXACT VERIFIED',
-        desc: 'Locks the user\'s original file read-only via File.slice(). Computes full-file SHA-256 in 4 MB RAM windows and attaches the exact File handle onto TikTok Studio using DataTransfer — zero re-encoding before transfer.',
-        codec: 'Passthrough (Copy)',
-        color: 'Source Preserved',
-        fps: 'Original VFR/CFR',
-        cli: '# Mode 1: Original Preservation — zero transcode\nsha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)'
+        badge: '0 B DELTA',
+        desc: 'Streams source bytes via 4 MB File.slice() windows for SHA-256 verification and attaches the untouched File object onto TikTok Studio using DataTransfer.',
+        codec: 'Passthrough',
+        color: 'Exact Source',
+        fps: 'Native VFR/CFR',
+        cmd: '# Mode 1: Bit-exact passthrough\nsha256_stream(file, 4_194_304) -> DataTransfer.items.add(file)'
       },
-      mode2: {
-        eyebrow: 'MODE 02 SPECIFICATION',
+      m2: {
         title: 'High Quality SDR +Faststart',
-        badge: 'BT.709 16 MBPS',
-        desc: 'Targets uniform web/mobile playback using BT.709 limited range, H.264 High Profile, 16 Mbps VBR, AAC 192k audio, and +faststart so the moov atom leads mdat.',
-        codec: 'H.264 (libx264 High)',
-        color: 'BT.709 / yuv420p',
+        badge: 'BT.709 16M',
+        desc: 'Color-managed H.264 High profile encode at 16 Mbps VBR with BT.709 signaling and +faststart moov atom placement.',
+        codec: 'H.264 High',
+        color: 'BT.709 yuv420p',
         fps: 'Source / 60 CFR',
-        cli: 'ffmpeg -i input.mp4 -vf format=yuv420p -c:v libx264 -profile:v high -b:v 16M -color_primaries bt709 -movflags +faststart output_sdr.mp4'
+        cmd: 'ffmpeg -i input.mp4 -c:v libx264 -profile:v high -b:v 16M -color_primaries bt709 -movflags +faststart out_sdr.mp4'
       },
-      mode3: {
-        eyebrow: 'MODE 03 SPECIFICATION',
+      m3: {
         title: 'Genuine HDR10 HEVC Main10',
-        badge: 'ANTI-FAKE HDR GUARD',
-        desc: 'Strictly enforces genuine 10-bit or HDR source inspection before encoding 10-bit HEVC Main10 BT.2020 + ST 2084 PQ with clli & mdcv metadata. Automatically blocks SDR-to-HDR relabeling.',
-        codec: 'HEVC Main10 (10-bit)',
-        color: 'BT.2020 / ST 2084 PQ',
+        badge: 'ANTI-FAKE HDR',
+        desc: 'Encodes 10-bit HEVC Main10 BT.2020 + ST 2084 PQ with MaxCLL/MaxFALL only when genuine 10-bit or HDR source metadata is verified.',
+        codec: 'HEVC Main10',
+        color: 'BT.2020 PQ',
         fps: 'Source Preserved',
-        cli: 'ffmpeg -i input.mp4 -c:v libx265 -profile:v main10 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -movflags +faststart output_hdr10.mp4'
+        cmd: 'ffmpeg -i input.mp4 -c:v libx265 -profile:v main10 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 out_hdr10.mp4'
       },
-      mode4: {
-        eyebrow: 'MODE 04 SPECIFICATION',
-        title: 'Custom Codec & 120 FPS Lab',
-        badge: 'GENUINE MINTERPOLATE',
-        desc: 'Full user control over resolution (up to 4K), 8–30+ Mbps bitrate, H.264 / HEVC / AV1 codecs, MP4 / MOV / WebM containers, and genuine minterpolate=fps=120 motion synthesis.',
+      m4: {
+        title: 'Custom Bitrate & 120 FPS Lab',
+        badge: 'MINTERPOLATE',
+        desc: 'Configurable resolution, 8–30+ Mbps bitrate, H.264 / HEVC / AV1, and genuine minterpolate frame-rate synthesis.',
         codec: 'H.264 / HEVC / AV1',
-        color: 'Configured Profile',
-        fps: '24 / 30 / 60 / 120 FPS',
-        cli: 'ffmpeg -i input.mp4 -vf "scale=1080:1920:flags=lanczos,minterpolate=fps=120:mi_mode=mci" -c:v libx265 -b:v 30M -movflags +faststart output_custom.mp4'
+        color: 'Custom Profile',
+        fps: '24 / 30 / 60 / 120',
+        cmd: 'ffmpeg -i input.mp4 -vf "minterpolate=fps=120:mi_mode=mci" -c:v libx265 -b:v 30M -movflags +faststart out_120.mp4'
       }
     };
 
-    document.querySelectorAll('.mode-pill').forEach((btn) => {
+    document.querySelectorAll('.mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.mode-pill').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.mode-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        const f = FLAVORS[btn.dataset.mode];
-        if (!f) return;
-        document.getElementById('modeInspectorEyebrow').textContent = f.eyebrow;
-        document.getElementById('modeInspectorTitle').textContent = f.title;
-        document.getElementById('modeInspectorBadge').textContent = f.badge;
-        document.getElementById('modeInspectorDesc').textContent = f.desc;
-        document.getElementById('mCodec').textContent = f.codec;
-        document.getElementById('mColor').textContent = f.color;
-        document.getElementById('mFps').textContent = f.fps;
-        document.getElementById('modeCliCode').textContent = f.cli;
+        const m = MODES[btn.dataset.mode];
+        if (!m) return;
+        document.getElementById('modeTitle').textContent = m.title;
+        document.getElementById('modeBadge').textContent = m.badge;
+        document.getElementById('modeDesc').textContent = m.desc;
+        document.getElementById('modeCodec').textContent = m.codec;
+        document.getElementById('modeColor').textContent = m.color;
+        document.getElementById('modeFps').textContent = m.fps;
+        document.getElementById('modeCmd').textContent = m.cmd;
       });
     });
 
@@ -852,459 +2035,333 @@ sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
         try {
           await navigator.clipboard.writeText(text);
           btn.textContent = 'Copied ✓';
-          setTimeout(() => { btn.textContent = orig; }, 1600);
+          setTimeout(() => { btn.textContent = orig; }, 1400);
         } catch {
           btn.textContent = text;
         }
       });
     });
 
-    // -------------------------------------------------------------------------
-    // 3. GSAP ScrollTrigger Motion-Graphic Transitions & 3D Tilt Cards
-    // -------------------------------------------------------------------------
-    document.querySelectorAll('.tilt-card').forEach((card) => {
-      card.addEventListener('pointermove', (e) => {
-        const rect = card.getBoundingClientRect();
-        const rx = ((e.clientY - rect.top) / rect.height - 0.5) * -8;
-        const ry = ((e.clientX - rect.left) / rect.width - 0.5) * 8;
-        card.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-4px)`;
-      });
-      card.addEventListener('pointerleave', () => {
-        card.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg) translateY(0px)';
-      });
-    });
-
-    const scrollBar = document.getElementById('scrollProgressBar');
-    window.addEventListener('scroll', () => {
-      const docH = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      if (scrollBar) scrollBar.style.width = `${Math.min(100, (window.scrollY / docH) * 100)}%`;
-    }, { passive: true });
-
-    if (window.gsap && window.ScrollTrigger) {
-      gsap.registerPlugin(ScrollTrigger);
-
-      gsap.from('.hero-word', {
-        yPercent: 115,
-        opacity: 0,
-        duration: 1.0,
-        stagger: 0.12,
-        ease: 'power4.out',
-        delay: 0.35
-      });
-
-      gsap.from('.hero-reveal', {
-        y: 28,
-        opacity: 0,
-        duration: 0.85,
-        stagger: 0.1,
-        ease: 'power3.out',
-        delay: 0.55
-      });
-
-      gsap.utils.toArray('.gsap-fade-up').forEach((el) => {
-        gsap.from(el, {
-          y: 44,
-          scale: 0.985,
-          opacity: 0,
-          duration: 0.85,
-          ease: 'power3.out',
-          scrollTrigger: {
-            trigger: el,
-            start: 'top 86%',
-            once: true
-          }
-        });
-      });
-
-      gsap.from('.gsap-stagger-card', {
-        y: 38,
-        scale: 0.96,
-        opacity: 0,
-        duration: 0.75,
-        stagger: 0.11,
-        ease: 'power3.out',
-        scrollTrigger: {
-          trigger: '#ingredients',
-          start: 'top 78%',
-          once: true
-        }
-      });
+    let ptrX = 0;
+    let ptrY = 0;
+    if (!isCoarsePointer) {
+      window.addEventListener('pointermove', (e) => {
+        document.documentElement.style.setProperty('--mx', `${e.clientX}px`);
+        document.documentElement.style.setProperty('--my', `${e.clientY}px`);
+        ptrX = (e.clientX / window.innerWidth) * 2 - 1;
+        ptrY = -(e.clientY / window.innerHeight) * 2 + 1;
+      }, { passive: true });
     }
 
     // -------------------------------------------------------------------------
-    // 4. Three.js WebGL2 Scene:
-    //    - 80-Link Interlocked Chrome Chain (1 InstancedMesh Draw Call)
-    //    - Procedural Studio Environment Map (so metalness:1, roughness:0.2 gleams)
-    //    - Photorealistic 3D Glass/Obsidian TMX Hero Monogram + Steam + Spice Particles
-    //    - Section-Driven Dynamic Lighting: White -> Crimson Red -> Purple -> Cyan
+    // 6. Adaptive Three.js 80-Link Chrome Chain + Sculpted Glass TMX Emblem
     // -------------------------------------------------------------------------
     const canvas = document.getElementById('tmx-webgl-canvas');
-    let renderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        canvas,
-        antialias: true,
-        alpha: true,
-        powerPreference: 'high-performance'
-      });
-    } catch {
-      renderer = null;
+    let renderer = null;
+    let webglInitialized = false;
+
+    const COLOR_MAP = {
+      white: new THREE.Color('#ffffff'),
+      crimson: new THREE.Color('#ff2a4b'),
+      purple: new THREE.Color('#a855f7'),
+      cyan: new THREE.Color('rgb(80, 220, 255)')
+    };
+    const targetLight = new THREE.Color('#ffffff');
+    const scrollProgressBar = document.getElementById('scrollProgress');
+    const statChainEl = document.getElementById('statChain');
+    const lightDotEl = document.getElementById('lightDot');
+
+    let targetScroll = 0;
+    let smoothScroll = 0;
+
+    function updateScrollState() {
+      const docH = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      targetScroll = Math.min(1, Math.max(0, window.scrollY / docH));
+      if (scrollProgressBar) scrollProgressBar.style.width = `${targetScroll * 100}%`;
+
+      let key = lightOverride;
+      if (key === 'auto') {
+        if (targetScroll < 0.20) key = 'white';
+        else if (targetScroll < 0.45) key = 'crimson';
+        else if (targetScroll < 0.72) key = 'purple';
+        else key = 'cyan';
+      }
+      targetLight.copy(COLOR_MAP[key] || COLOR_MAP.white);
+      if (lightDotEl) lightDotEl.style.background = `#${targetLight.getHexString()}`;
     }
 
-    if (renderer) {
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    window.addEventListener('scroll', updateScrollState, { passive: true });
+    updateScrollState();
+    updateDeviceLabels();
+
+    let particleRef = null;
+    let wispGroupRef = null;
+    let rafId = null;
+    let startLoopFn = null;
+
+    function applyRendererTier() {
+      const mode = effectiveMode();
+      if (mode === 'static') {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        return;
+      }
+      if (!webglInitialized) initWebGL();
+      if (!renderer) return;
+      const lite = mode === 'lite';
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lite ? 1.15 : 1.75));
       renderer.setSize(window.innerWidth, window.innerHeight);
+      if (particleRef) particleRef.visible = !lite;
+      if (wispGroupRef) wispGroupRef.visible = !lite;
+      if (!rafId && !document.hidden && startLoopFn) startLoopFn();
+    }
+
+    function initWebGL() {
+      if (webglInitialized) return;
+      webglInitialized = true;
+      try {
+        renderer = new THREE.WebGLRenderer({
+          canvas,
+          antialias: !effectiveIsLite(),
+          alpha: true,
+          powerPreference: effectiveIsLite() ? 'low-power' : 'high-performance'
+        });
+      } catch {
+        renderer = null;
+        return;
+      }
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.25;
+      renderer.toneMappingExposure = 1.22;
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 120);
+      const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
       camera.position.set(0, 0, 12.5);
 
-      // Build Procedural HDR-Style Studio Environment Map using PMREMGenerator
-      // (Without an environment map, metalness: 1 chrome looks black!)
-      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      // Studio Env Map so metalness:1, roughness:0.2 chrome reflects crisply instead of black
+      const pmrem = new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene();
       envScene.background = new THREE.Color('#090414');
-
-      const panelGeo = new THREE.PlaneGeometry(18, 18);
-      const makePanel = (color, intensity, pos, rot) => {
-        const mat = new THREE.MeshBasicMaterial({
-          color: new THREE.Color(color).multiplyScalar(intensity),
-          side: THREE.DoubleSide
-        });
-        const mesh = new THREE.Mesh(panelGeo, mat);
-        mesh.position.set(...pos);
-        mesh.rotation.set(...rot);
-        envScene.add(mesh);
+      const studioPanelGeo = new THREE.PlaneGeometry(18, 18);
+      const addPanel = (col, mult, pos, rot) => {
+        const m = new THREE.Mesh(
+          studioPanelGeo,
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(col).multiplyScalar(mult), side: THREE.DoubleSide })
+        );
+        m.position.set(...pos);
+        m.rotation.set(...rot);
+        envScene.add(m);
       };
-      makePanel('#ffffff', 2.8, [0, 14, 0], [Math.PI / 2, 0, 0]);       // Overhead softbox
-      makePanel('#c084fc', 2.4, [-14, 2, -6], [0, Math.PI / 2, 0]);    // Electric purple wall
-      makePanel('#50dcff', 1.8, [14, -2, -6], [0, -Math.PI / 2, 0]);   // Cyan rim wall
-      makePanel('#ffffff', 1.6, [0, -14, 4], [-Math.PI / 2, 0, 0]);    // Floor bounce
-      makePanel('#581c87', 2.0, [0, 0, -16], [0, 0, 0]);               // Deep plum back
-
-      const envRT = pmremGenerator.fromScene(envScene, 0.04);
+      addPanel('#ffffff', 2.6, [0, 14, 0], [Math.PI / 2, 0, 0]);
+      addPanel('#c084fc', 2.3, [-14, 0, -6], [0, Math.PI / 2, 0]);
+      addPanel('#50dcff', 1.9, [14, 0, -6], [0, -Math.PI / 2, 0]);
+      addPanel('#ffffff', 1.4, [0, -14, 2], [-Math.PI / 2, 0, 0]);
+      const envRT = pmrem.fromScene(envScene, 0.04);
       scene.environment = envRT.texture;
-      pmremGenerator.dispose();
+      pmrem.dispose();
 
-      // Dynamic Section Lights: White -> Crimson Red -> Purple -> Cyan rgb(80,220,255)
-      const ambientLight = new THREE.AmbientLight('#2e1065', 0.6);
-      scene.add(ambientLight);
-
-      const keyLight = new THREE.DirectionalLight('#ffffff', 3.4);
+      scene.add(new THREE.AmbientLight('#2e1065', 0.65));
+      const keyLight = new THREE.DirectionalLight('#ffffff', 3.0);
       keyLight.position.set(6, 7, 9);
       scene.add(keyLight);
 
-      const dynamicSpotLight = new THREE.PointLight('#ffffff', 42, 34, 1.4);
-      dynamicSpotLight.position.set(2.8, 1.8, 6.5);
-      scene.add(dynamicSpotLight);
+      const sectionLight = new THREE.PointLight('#ffffff', 40, 34, 1.4);
+      sectionLight.position.set(2.5, 1.5, 6.2);
+      scene.add(sectionLight);
 
-      const purpleRimLight = new THREE.PointLight('#a855f7', 30, 32, 1.5);
-      purpleRimLight.position.set(-5.5, -2.5, 4.0);
-      scene.add(purpleRimLight);
-
-      // -----------------------------------------------------------------------
-      // EXACT 8-STEP CHROME CHAIN (80 links, 1 InstancedMesh draw call)
-      // -----------------------------------------------------------------------
+      // 80-Link Interlocked Chrome Chain (1 InstancedMesh Draw Call)
       const LINK_COUNT = 80;
-      const linkGeometry = new THREE.TorusGeometry(0.5, 0.12, 20, 44);
-      linkGeometry.scale(1, 1.6, 1); // Step 1: stretched with scale y 1.6
+      const liteStart = effectiveIsLite();
+      const linkGeo = new THREE.TorusGeometry(0.5, 0.12, liteStart ? 10 : 18, liteStart ? 20 : 38);
+      linkGeo.scale(1, 1.6, 1);
 
-      const chromeMaterial = new THREE.MeshStandardMaterial({
-        color: new THREE.Color('#eef2ff'),
-        metalness: 1.0,       // Step 7: metalness 1
-        roughness: 0.2,       // Step 7: roughness 0.2
+      const chromeMat = new THREE.MeshStandardMaterial({
+        color: '#eef2ff',
+        metalness: 1.0,
+        roughness: 0.2,
         envMap: envRT.texture,
-        envMapIntensity: 1.55
+        envMapIntensity: 1.5
       });
 
-      // Step 2: Copy 80 times with one InstancedMesh -> 80 links, 1 draw call
-      const chainMesh = new THREE.InstancedMesh(linkGeometry, chromeMaterial, LINK_COUNT);
+      const chainMesh = new THREE.InstancedMesh(linkGeo, chromeMat, LINK_COUNT);
       chainMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       scene.add(chainMesh);
 
-      // Step 3: CatmullRomCurve3 weaving across the viewport & depth
-      const chainCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-8.5,  6.2, -3.5),
-        new THREE.Vector3( 3.2,  3.8, -0.8),
-        new THREE.Vector3( 5.2,  0.4,  1.2),
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-8.5,  6.0, -3.5),
+        new THREE.Vector3( 3.2,  3.6, -0.8),
+        new THREE.Vector3( 5.0,  0.4,  1.2),
         new THREE.Vector3( 1.2, -2.4, -1.6),
         new THREE.Vector3(-4.4, -1.2,  0.8),
-        new THREE.Vector3(-5.8, -5.2, -2.4),
-        new THREE.Vector3( 2.8, -6.0, -1.2),
-        new THREE.Vector3( 8.8,  2.2, -3.2)
+        new THREE.Vector3(-5.8, -5.0, -2.4),
+        new THREE.Vector3( 2.8, -5.8, -1.2),
+        new THREE.Vector3( 8.5,  2.0, -3.2)
       ], true, 'catmullrom', 0.5);
 
       const dummy = new THREE.Object3D();
-      const posVec = new THREE.Vector3();
-      const tanVec = new THREE.Vector3();
-      const upAxis = new THREE.Vector3(0, 1, 0);
+      const posV = new THREE.Vector3();
+      const tanV = new THREE.Vector3();
+      const upV = new THREE.Vector3(0, 1, 0);
       const qAlign = new THREE.Quaternion();
       const qTwist = new THREE.Quaternion();
 
-      // -----------------------------------------------------------------------
-      // Photorealistic 3D Hero Glass + Chrome TMX Monogram Emblem
-      // -----------------------------------------------------------------------
+      // Evolved Hero 3D TMX Glass Emblem (Dual Beveled Gimbals + Crystal Core + Light Mist)
       const heroGroup = new THREE.Group();
-      heroGroup.position.set(2.85, 0.15, 0.9);
       scene.add(heroGroup);
 
-      const glassMaterial = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#d8b4fe'),
-        metalness: 0.08,
-        roughness: 0.06,
-        transmission: 0.9,
-        ior: 1.52,
-        thickness: 1.4,
+      const prismMat = new THREE.MeshPhysicalMaterial({
+        color: '#d8b4fe',
+        metalness: 0.26,
+        roughness: 0.08,
         clearcoat: 1.0,
         clearcoatRoughness: 0.05,
-        iridescence: 0.65,
+        transparent: true,
+        opacity: 0.85,
         envMap: envRT.texture,
-        envMapIntensity: 1.8
+        envMapIntensity: 1.9
       });
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.36, 0), prismMat);
+      crystal.scale.set(1, 1.28, 1);
+      heroGroup.add(crystal);
 
-      // Outer beveled glass octahedron prism
-      const coreCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.55, 0), glassMaterial);
-      coreCrystal.scale.set(1.0, 1.28, 1.0);
-      heroGroup.add(coreCrystal);
-
-      // Inner chrome gyroscope rings
-      const gyroMat = new THREE.MeshStandardMaterial({
+      const ringMat = new THREE.MeshStandardMaterial({
         color: '#f3e8ff',
         metalness: 1.0,
         roughness: 0.16,
-        envMap: envRT.texture,
-        envMapIntensity: 1.7
+        envMap: envRT.texture
       });
-      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.055, 16, 80), gyroMat);
-      ring1.rotation.x = Math.PI * 0.32;
+      const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.88, 0.042, 12, 56), ringMat);
+      ring1.rotation.x = Math.PI * 0.34;
       heroGroup.add(ring1);
 
-      const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.04, 16, 80), gyroMat);
-      ring2.rotation.y = Math.PI * 0.42;
+      const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.14, 0.025, 10, 56), ringMat);
+      ring2.rotation.y = Math.PI * 0.28;
+      ring2.rotation.x = -Math.PI * 0.24;
       heroGroup.add(ring2);
 
-      // Inner radiant TMX plasma orb
-      const plasmaOrb = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(0.62, 2),
-        new THREE.MeshStandardMaterial({
-          color: '#a855f7',
-          emissive: '#9333ea',
-          emissiveIntensity: 2.2,
-          roughness: 0.25,
-          metalness: 0.4
-        })
+      const coreOrb = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(0.5, 1),
+        new THREE.MeshStandardMaterial({ color: '#a855f7', emissive: '#9333ea', emissiveIntensity: 2.1, roughness: 0.28 })
       );
-      heroGroup.add(plasmaOrb);
+      heroGroup.add(coreOrb);
 
-      // -----------------------------------------------------------------------
-      // Subtle Rising Steam / Vapor Wisps + Chromatic "Spice" Particles
-      // -----------------------------------------------------------------------
-      function createSoftGlowTexture() {
-        const c = document.createElement('canvas');
-        c.width = 128;
-        c.height = 128;
-        const ctx = c.getContext('2d');
-        const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
-        grad.addColorStop(0, 'rgba(255,255,255,1)');
-        grad.addColorStop(0.32, 'rgba(216,180,254,0.55)');
-        grad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 128, 128);
-        const tex = new THREE.CanvasTexture(c);
-        return tex;
+      // Subtle rising glass-vapor wisps (Desktop Full 3D only)
+      const wispGroup = new THREE.Group();
+      const wispMat = new THREE.MeshBasicMaterial({
+        color: '#c084fc',
+        transparent: true,
+        opacity: 0.06,
+        depthWrite: false
+      });
+      const wisps = [];
+      for (let w = 0; w < 6; w++) {
+        const wisp = new THREE.Mesh(new THREE.CircleGeometry(0.75 + w * 0.14, 20), wispMat);
+        wisp.position.set((Math.random() - 0.5) * 1.4, -0.8 + w * 0.5, -0.5);
+        wisp.userData = { speed: 0.25 + Math.random() * 0.25, phase: w * 1.1 };
+        wispGroup.add(wisp);
+        wisps.push(wisp);
       }
+      heroGroup.add(wispGroup);
+      wispGroupRef = wispGroup;
 
-      const glowTex = createSoftGlowTexture();
-
-      // Steam Sprites rising gently behind hero emblem
-      const steamGroup = new THREE.Group();
-      heroGroup.add(steamGroup);
-      const steamSprites = [];
-      for (let s = 0; s < 14; s++) {
-        const spMat = new THREE.SpriteMaterial({
-          map: glowTex,
-          color: '#c084fc',
-          transparent: true,
-          opacity: 0.14,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending
-        });
-        const sp = new THREE.Sprite(spMat);
-        sp.userData = {
-          phase: (s / 14) * Math.PI * 2,
-          speed: 0.22 + (s % 4) * 0.06,
-          baseX: ((s % 5) - 2) * 0.48,
-          scale: 2.2 + (s % 3) * 0.9
-        };
-        sp.scale.set(sp.userData.scale, sp.userData.scale * 1.35, 1);
-        steamGroup.add(sp);
-        steamSprites.push(sp);
-      }
-
-      // Floating "Spice" / Chromatic Micro-Particles
-      const PARTICLE_COUNT = 220;
-      const pPositions = new Float32Array(PARTICLE_COUNT * 3);
-      const pSpeeds = new Float32Array(PARTICLE_COUNT);
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
-        pPositions[i * 3] = (Math.random() - 0.5) * 18;
-        pPositions[i * 3 + 1] = (Math.random() - 0.5) * 14;
-        pPositions[i * 3 + 2] = (Math.random() - 0.5) * 8 - 1;
-        pSpeeds[i] = 0.35 + Math.random() * 0.75;
+      // Subtle Luminous Spice/Chrome Embers (hidden in Phone Lite)
+      const pCount = 80;
+      const pArr = new Float32Array(pCount * 3);
+      for (let i = 0; i < pCount; i++) {
+        pArr[i * 3] = (Math.random() - 0.5) * 16;
+        pArr[i * 3 + 1] = (Math.random() - 0.5) * 12;
+        pArr[i * 3 + 2] = (Math.random() - 0.5) * 6 - 1;
       }
       const particleGeo = new THREE.BufferGeometry();
-      particleGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
-      const particleMat = new THREE.PointsMaterial({
-        size: 0.15,
-        map: glowTex,
-        color: new THREE.Color('#d8b4fe'),
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-      });
-      const spiceParticles = new THREE.Points(particleGeo, particleMat);
-      scene.add(spiceParticles);
+      particleGeo.setAttribute('position', new THREE.BufferAttribute(pArr, 3));
+      const pMat = new THREE.PointsMaterial({ size: 0.085, color: '#d8b4fe', transparent: true, opacity: 0.5 });
+      const particles = new THREE.Points(particleGeo, pMat);
+      scene.add(particles);
+      particleRef = particles;
 
-      // -----------------------------------------------------------------------
-      // Scroll -> Chain Offset & Section-Based Color Palette Interpolation
-      // -----------------------------------------------------------------------
-      const COLOR_WHITE = new THREE.Color('#ffffff');
-      const COLOR_RED = new THREE.Color('#ff2a4b');
-      const COLOR_PURPLE = new THREE.Color('#a855f7');
-      const COLOR_CYAN = new THREE.Color('rgb(80, 220, 255)');
-      const targetLightColor = new THREE.Color('#ffffff');
-
-      const telemetryDot = document.getElementById('lightTelemetryDot');
-      const telemetryLabel = document.getElementById('lightTelemetryLabel');
-      const hudChainOffset = document.getElementById('hudChainOffset');
-
-      let targetScrollProgress = 0;
-      let smoothScrollProgress = 0;
-
-      function updateScrollTargets() {
-        const docH = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-        targetScrollProgress = Math.min(1, Math.max(0, window.scrollY / docH));
-
-        if (targetScrollProgress < 0.22) {
-          targetLightColor.copy(COLOR_WHITE);
-          if (telemetryLabel) telemetryLabel.textContent = 'LIGHT: STUDIO WHITE';
-          if (telemetryDot) telemetryDot.style.backgroundColor = '#ffffff';
-        } else if (targetScrollProgress < 0.52) {
-          targetLightColor.copy(COLOR_RED);
-          if (telemetryLabel) telemetryLabel.textContent = 'LIGHT: CRIMSON RED';
-          if (telemetryDot) telemetryDot.style.backgroundColor = '#ff2a4b';
-        } else if (targetScrollProgress < 0.76) {
-          targetLightColor.copy(COLOR_PURPLE);
-          if (telemetryLabel) telemetryLabel.textContent = 'LIGHT: ELECTRIC PURPLE';
-          if (telemetryDot) telemetryDot.style.backgroundColor = '#a855f7';
-        } else {
-          targetLightColor.copy(COLOR_CYAN);
-          if (telemetryLabel) telemetryLabel.textContent = 'LIGHT: CYAN RGB(80,220,255)';
-          if (telemetryDot) telemetryDot.style.backgroundColor = 'rgb(80, 220, 255)';
-        }
-      }
-
-      window.addEventListener('scroll', updateScrollTargets, { passive: true });
-      updateScrollTargets();
-
-      function handleResize() {
+      function onResize() {
         camera.aspect = window.innerWidth / window.innerHeight;
         camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
-        // Keep Hero 3D Emblem cleanly positioned on mobile vs desktop
-        if (window.innerWidth < 1024) {
-          heroGroup.position.set(0, -1.65, -0.8);
-          heroGroup.scale.setScalar(0.76);
+        applyRendererTier();
+        if (window.innerWidth < 960) {
+          heroGroup.position.set(0, 1.45, -2.3);
+          heroGroup.scale.setScalar(0.66);
         } else {
-          heroGroup.position.set(2.9, 0.1, 0.8);
+          heroGroup.position.set(2.9, 0.1, 0.6);
           heroGroup.scale.setScalar(1.0);
         }
       }
-      window.addEventListener('resize', handleResize);
-      handleResize();
+      window.addEventListener('resize', onResize);
+      onResize();
 
-      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const clock = new THREE.Clock();
 
-      function animate() {
-        requestAnimationFrame(animate);
-        const tElapsed = clock.getElapsedTime();
-
-        // Smooth scroll inertia -> Step 6: scroll moves offset so chain slides smoothly
-        smoothScrollProgress += (targetScrollProgress - smoothScrollProgress) * 0.08;
-        const chainOffset = smoothScrollProgress * 0.85 + (prefersReducedMotion ? 0 : tElapsed * 0.012);
-
-        if (hudChainOffset) {
-          hudChainOffset.textContent = `t = ${(chainOffset % 1).toFixed(3)}`;
+      function tick() {
+        if (document.hidden || effectiveMode() === 'static') {
+          rafId = null;
+          return;
         }
+        rafId = requestAnimationFrame(tick);
 
-        // Steps 4 & 5: Position each of 80 links along CatmullRomCurve3 & alternate 90° twist
+        const elapsed = clock.getElapsedTime();
+        smoothScroll += (targetScroll - smoothScroll) * 0.1;
+        const offset = smoothScroll * 0.85 + (prefersReduced ? 0 : elapsed * 0.012);
+
+        if (statChainEl) statChainEl.textContent = `t = ${(offset % 1).toFixed(3)}`;
+
         for (let i = 0; i < LINK_COUNT; i++) {
-          const t = ((i / LINK_COUNT + chainOffset) % 1 + 1) % 1;
-          chainCurve.getPointAt(t, posVec);
-          chainCurve.getTangentAt(t, tanVec).normalize();
+          const t = ((i / LINK_COUNT + offset) % 1 + 1) % 1;
+          curve.getPointAt(t, posV);
+          curve.getTangentAt(t, tanV).normalize();
 
-          dummy.position.copy(posVec);
-          qAlign.setFromUnitVectors(upAxis, tanVec);
+          dummy.position.copy(posV);
+          qAlign.setFromUnitVectors(upV, tanV);
           dummy.quaternion.copy(qAlign);
-
           if (i % 2 === 1) {
-            qTwist.setFromAxisAngle(tanVec, Math.PI / 2);
+            qTwist.setFromAxisAngle(tanV, Math.PI / 2);
             dummy.quaternion.premultiply(qTwist);
           }
-
-          dummy.scale.setScalar(0.52);
+          dummy.scale.setScalar(0.5);
           dummy.updateMatrix();
           chainMesh.setMatrixAt(i, dummy.matrix);
         }
         chainMesh.instanceMatrix.needsUpdate = true;
 
-        // Smooth section light interpolation (chrome picks up new color automatically!)
-        dynamicSpotLight.color.lerp(targetLightColor, 0.06);
-        keyLight.color.lerp(targetLightColor, 0.04);
-        particleMat.color.lerp(targetLightColor, 0.05);
+        sectionLight.color.lerp(targetLight, 0.08);
+        keyLight.color.lerp(targetLight, 0.05);
+        pMat.color.lerp(targetLight, 0.06);
 
-        // Hero 3D Logo gentle rotation + pointer parallax + scroll drift
-        if (!prefersReducedMotion) {
-          coreCrystal.rotation.y = tElapsed * 0.34 + pointerNdcX * 0.35;
-          coreCrystal.rotation.x = Math.sin(tElapsed * 0.45) * 0.18 + pointerNdcY * 0.22;
-          ring1.rotation.z = tElapsed * 0.55;
-          ring2.rotation.x = tElapsed * -0.42;
-          plasmaOrb.rotation.y = -tElapsed * 0.65;
-          heroGroup.position.y += Math.sin(tElapsed * 1.1) * 0.0025;
-        }
-
-        // Fade Hero Prism subtly as user scrolls past hero into storytelling sections
-        const heroFade = Math.max(0.28, 1.0 - smoothScrollProgress * 1.35);
-        heroGroup.position.z = 0.8 - smoothScrollProgress * 4.5;
-        glassMaterial.opacity = heroFade;
-
-        // Subtle Rising Steam Animation
-        for (const sp of steamSprites) {
-          const cycle = ((tElapsed * sp.userData.speed + sp.userData.phase) % 3.2) / 3.2;
-          sp.position.y = -1.6 + cycle * 4.2;
-          sp.position.x = sp.userData.baseX + Math.sin(tElapsed * 0.9 + sp.userData.phase) * 0.32;
-          sp.material.opacity = Math.sin(cycle * Math.PI) * 0.16 * heroFade;
-        }
-
-        // Floating Spice / Chromatic Particles
-        if (!prefersReducedMotion) {
-          const posAttr = particleGeo.getAttribute('position');
-          for (let i = 0; i < PARTICLE_COUNT; i++) {
-            let y = posAttr.getY(i) + pSpeeds[i] * 0.008;
-            if (y > 7) y = -7;
-            posAttr.setY(i, y);
+        if (!prefersReduced) {
+          crystal.rotation.y = elapsed * 0.34 + ptrX * 0.28;
+          crystal.rotation.x = Math.sin(elapsed * 0.45) * 0.15 + ptrY * 0.18;
+          ring1.rotation.z = elapsed * 0.46;
+          ring2.rotation.z = -elapsed * 0.32;
+          coreOrb.rotation.y = -elapsed * 0.6;
+          if (wispGroup.visible) {
+            for (const w of wisps) {
+              const cycle = ((elapsed * w.userData.speed + w.userData.phase) % 3) / 3;
+              w.position.y = -0.8 + cycle * 3.1;
+              w.scale.setScalar(0.8 + cycle * 0.65);
+            }
           }
-          posAttr.needsUpdate = true;
-          spiceParticles.rotation.y = pointerNdcX * 0.08 + smoothScrollProgress * 0.6;
         }
+
+        heroGroup.position.z = (window.innerWidth < 960 ? -2.3 : 0.6) - smoothScroll * 4.2;
+        prismMat.opacity = Math.max(0.18, 0.85 - smoothScroll * 1.15);
 
         renderer.render(scene, camera);
       }
 
-      animate();
+      startLoopFn = tick;
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !rafId && effectiveMode() !== 'static') tick();
+      });
+      if (effectiveMode() !== 'static') tick();
+    }
+
+    if (effectiveMode() !== 'static') {
+      initWebGL();
     }
   </script>
 </body>
