@@ -216,6 +216,24 @@
       transform: translateY(-2px);
     }
 
+    /* Motion-Graphic Scroll Progress Hairline */
+    #scrollProgressBar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 2.5px;
+      width: 0%;
+      z-index: 60;
+      background: linear-gradient(90deg, #ffffff, #ff2a4b, #a855f7, rgb(80, 220, 255));
+      box-shadow: 0 0 12px rgba(168, 85, 247, 0.75);
+      pointer-events: none;
+    }
+
+    .tilt-card {
+      transform-style: preserve-3d;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease;
+    }
+
     /* Custom Scrollbar */
     ::-webkit-scrollbar { width: 8px; }
     ::-webkit-scrollbar-track { background: #05030a; }
@@ -228,11 +246,12 @@
     @media (prefers-reduced-motion: reduce) {
       .marquee-track { animation: none; }
       #preloader { transition: none; }
-      .btn-kinetic, .mode-pill { transition: none; }
+      .btn-kinetic, .mode-pill, .tilt-card { transition: none; }
     }
   </style>
 </head>
 <body class="selection:bg-purple-600 selection:text-white">
+  <div id="scrollProgressBar" aria-hidden="true"></div>
   <!-- Preloader -->
   <div id="preloader" aria-hidden="true">
     <div class="font-mono text-xs tracking-[0.35em] text-purple-300 uppercase">
@@ -537,7 +556,7 @@ sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-        <article class="glass-panel rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
+        <article class="glass-panel tilt-card rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
           <div>
             <div class="w-11 h-11 rounded-2xl bg-purple-600/25 border border-purple-400/40 flex items-center justify-center font-mono font-bold text-purple-200 mb-5">01</div>
             <h3 class="font-display text-xl font-bold text-white">ISOBMFF &amp; EBML Atom Lab</h3>
@@ -548,7 +567,7 @@ sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
           <div class="font-mono text-[11px] text-purple-300/90 border-t border-white/10 pt-3">VERIFIED IN BRIDGE-ENGINE.JS</div>
         </article>
 
-        <article class="glass-panel rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
+        <article class="glass-panel tilt-card rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
           <div>
             <div class="w-11 h-11 rounded-2xl bg-fuchsia-600/25 border border-fuchsia-400/40 flex items-center justify-center font-mono font-bold text-fuchsia-200 mb-5">02</div>
             <h3 class="font-display text-xl font-bold text-white">4 MB Bounded SHA-256</h3>
@@ -559,7 +578,7 @@ sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
           <div class="font-mono text-[11px] text-fuchsia-300/90 border-t border-white/10 pt-3">TESTED ON LEMUR 8 GB RAM</div>
         </article>
 
-        <article class="glass-panel rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
+        <article class="glass-panel tilt-card rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
           <div>
             <div class="w-11 h-11 rounded-2xl bg-rose-600/25 border border-rose-400/40 flex items-center justify-center font-mono font-bold text-rose-200 mb-5">03</div>
             <h3 class="font-display text-xl font-bold text-white">Android Hardware Codec Lab</h3>
@@ -570,7 +589,7 @@ sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
           <div class="font-mono text-[11px] text-rose-300/90 border-t border-white/10 pt-3">NATIVE KOTLIN + COMPOSE</div>
         </article>
 
-        <article class="glass-panel rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
+        <article class="glass-panel tilt-card rounded-3xl p-6 flex flex-col justify-between gap-6 gsap-stagger-card">
           <div>
             <div class="w-11 h-11 rounded-2xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center font-mono font-bold text-cyan-200 mb-5">04</div>
             <h3 class="font-display text-xl font-bold text-white">Lemur &amp; Firefox MV3 Bridge</h3>
@@ -841,8 +860,26 @@ sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
     });
 
     // -------------------------------------------------------------------------
-    // 3. GSAP ScrollTrigger Motion-Graphic Transitions
+    // 3. GSAP ScrollTrigger Motion-Graphic Transitions & 3D Tilt Cards
     // -------------------------------------------------------------------------
+    document.querySelectorAll('.tilt-card').forEach((card) => {
+      card.addEventListener('pointermove', (e) => {
+        const rect = card.getBoundingClientRect();
+        const rx = ((e.clientY - rect.top) / rect.height - 0.5) * -8;
+        const ry = ((e.clientX - rect.left) / rect.width - 0.5) * 8;
+        card.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-4px)`;
+      });
+      card.addEventListener('pointerleave', () => {
+        card.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg) translateY(0px)';
+      });
+    });
+
+    const scrollBar = document.getElementById('scrollProgressBar');
+    window.addEventListener('scroll', () => {
+      const docH = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      if (scrollBar) scrollBar.style.width = `${Math.min(100, (window.scrollY / docH) * 100)}%`;
+    }, { passive: true });
+
     if (window.gsap && window.ScrollTrigger) {
       gsap.registerPlugin(ScrollTrigger);
 
@@ -866,13 +903,14 @@ sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
 
       gsap.utils.toArray('.gsap-fade-up').forEach((el) => {
         gsap.from(el, {
-          y: 42,
+          y: 44,
+          scale: 0.985,
           opacity: 0,
           duration: 0.85,
           ease: 'power3.out',
           scrollTrigger: {
             trigger: el,
-            start: 'top 84%',
+            start: 'top 86%',
             once: true
           }
         });
@@ -880,13 +918,14 @@ sha256_stream(file, window = 4_194_304) -> DataTransfer.items.add(file)</pre>
 
       gsap.from('.gsap-stagger-card', {
         y: 38,
+        scale: 0.96,
         opacity: 0,
         duration: 0.75,
         stagger: 0.11,
         ease: 'power3.out',
         scrollTrigger: {
           trigger: '#ingredients',
-          start: 'top 76%',
+          start: 'top 78%',
           once: true
         }
       });

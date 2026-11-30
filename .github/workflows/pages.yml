@@ -22,20 +22,56 @@ jobs:
   deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.check_pages.outputs.html_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Check GitHub Pages configuration
+        id: check_pages
+        run: |
+          RESPONSE=$(curl -sS -w "\n%{http_code}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            "https://api.github.com/repos/${{ github.repository }}/pages")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          echo "Pages API HTTP status: $HTTP_CODE"
+
+          if [ "$HTTP_CODE" = "200" ]; then
+            BUILD_TYPE=$(node -e "const d = JSON.parse(process.argv[1]); console.log(d.build_type || 'legacy');" "$BODY")
+            HTML_URL=$(node -e "const d = JSON.parse(process.argv[1]); console.log(d.html_url || '');" "$BODY")
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "build_type=$BUILD_TYPE" >> "$GITHUB_OUTPUT"
+            echo "html_url=$HTML_URL" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages enabled (build_type=$BUILD_TYPE, url=$HTML_URL)"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "build_type=none" >> "$GITHUB_OUTPUT"
+            echo "html_url=" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Action Required Once to Go Live"
+              echo "GitHub Pages is not enabled in repository settings yet (\`GITHUB_TOKEN\` cannot enable Pages for the first time)."
+              echo ""
+              echo "1. Open **Repository Settings → Pages**."
+              echo "2. Under **Build and deployment → Source**, pick **GitHub Actions** (or **Deploy from a branch → main → /docs**)."
+              echo "3. Re-run this workflow to publish \`docs/index.html\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=GitHub Pages Not Enabled::Open Repo Settings -> Pages -> Source: GitHub Actions (or Branch main /docs), then re-run this workflow."
+          fi
+
       - name: Configure GitHub Pages
+        if: steps.check_pages.outputs.enabled == 'true' && steps.check_pages.outputs.build_type == 'workflow'
         uses: actions/configure-pages@v5
 
       - name: Upload static site artifact
+        if: steps.check_pages.outputs.enabled == 'true' && steps.check_pages.outputs.build_type == 'workflow'
         uses: actions/upload-pages-artifact@v4
         with:
           path: docs
 
       - name: Deploy to GitHub Pages
         id: deployment
+        if: steps.check_pages.outputs.enabled == 'true' && steps.check_pages.outputs.build_type == 'workflow'
         uses: actions/deploy-pages@v4
