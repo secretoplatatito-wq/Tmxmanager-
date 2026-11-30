@@ -1,52 +1,171 @@
-/* TMX TikTok HQ Bridge — Black & Purple Liquid Glass Studio Theme
+/* TMX TikTok HQ Bridge — Full TMX Liquid Glass Studio Shell Theme
  * Strictly scoped via html[data-tmx-theme="active"] so it ONLY activates on /tiktokstudio/upload
  * and cleanly reverts when navigating anywhere else on tiktok.com.
  */
 
-html[data-tmx-theme="active"],
-html[data-tmx-theme="active"] body {
-  background-color: #06030d !important;
-  background-image:
-    radial-gradient(circle at 14% 8%, rgba(168, 85, 247, 0.16), transparent 44%),
-    radial-gradient(circle at 88% 85%, rgba(109, 40, 217, 0.14), transparent 48%) !important;
+html[data-tmx-theme="active"] {
+  --tmx-bg: #06030d;
+  --tmx-card: rgba(16, 8, 32, 0.78);
+  --tmx-card-solid: rgba(14, 7, 28, 0.96);
+  --tmx-border: rgba(192, 132, 252, 0.34);
+  --tmx-accent: #a855f7;
+  --tmx-accent-2: rgb(80, 220, 255);
+  --tmx-glow: rgba(168, 85, 247, 0.24);
+  --tmx-ink: #f5f3ff;
   color-scheme: dark !important;
+  scrollbar-color: var(--tmx-accent) #080412;
 }
 
-/* Upload card & dropzone liquid-glass accent (non-destructive: never hides controls or breaks layout) */
+html[data-tmx-theme="active"][data-tmx-accent="midnight-plum"] {
+  --tmx-bg: #090212;
+  --tmx-card: rgba(30, 10, 44, 0.8);
+  --tmx-card-solid: rgba(24, 8, 36, 0.96);
+  --tmx-border: rgba(232, 121, 249, 0.36);
+  --tmx-accent: #c026d3;
+  --tmx-glow: rgba(192, 38, 211, 0.26);
+}
+
+html[data-tmx-theme="active"][data-tmx-accent="neon-amethyst"] {
+  --tmx-bg: #04010c;
+  --tmx-card: rgba(14, 9, 40, 0.82);
+  --tmx-card-solid: rgba(11, 7, 30, 0.96);
+  --tmx-border: rgba(167, 139, 250, 0.38);
+  --tmx-accent: #8b5cf6;
+  --tmx-glow: rgba(139, 92, 246, 0.28);
+}
+
+html[data-tmx-theme="active"][data-tmx-accent="cyan-telemetry"] {
+  --tmx-bg: #030812;
+  --tmx-card: rgba(9, 20, 36, 0.84);
+  --tmx-card-solid: rgba(7, 15, 28, 0.96);
+  --tmx-border: rgba(80, 220, 255, 0.38);
+  --tmx-accent: rgb(80, 220, 255);
+  --tmx-glow: rgba(80, 220, 255, 0.22);
+}
+
+html[data-tmx-theme="active"],
+html[data-tmx-theme="active"] body {
+  background-color: var(--tmx-bg) !important;
+  background-image:
+    radial-gradient(circle at 12% 8%, var(--tmx-glow), transparent 42%),
+    radial-gradient(circle at 88% 82%, rgba(80, 220, 255, 0.12), transparent 46%),
+    linear-gradient(rgba(192, 132, 252, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(192, 132, 252, 0.03) 1px, transparent 1px) !important;
+  background-size: auto, auto, 42px 42px, 42px 42px !important;
+  color: var(--tmx-ink) !important;
+}
+
+html[data-tmx-theme="active"] body.tmx-topbar-mounted {
+  padding-top: 58px !important;
+}
+
+/* Scrollbars */
+html[data-tmx-theme="active"] ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+html[data-tmx-theme="active"] ::-webkit-scrollbar-track {
+  background: #070312;
+}
+html[data-tmx-theme="active"] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--tmx-accent), var(--tmx-accent-2));
+  border-radius: 999px;
+}
+
+/* TikTok Studio Navigation Chrome & Sidebars */
+html[data-tmx-theme="active"] header,
+html[data-tmx-theme="active"] nav,
+html[data-tmx-theme="active"] aside,
+html[data-tmx-theme="active"] [class*="sidebar"],
+html[data-tmx-theme="active"] [class*="SideBar"],
+html[data-tmx-theme="active"] [class*="SideNav"],
+html[data-tmx-theme="active"] [class*="TopBar"],
+html[data-tmx-theme="active"] [class*="layout-header"] {
+  background-color: rgba(9, 4, 20, 0.86) !important;
+  border-color: var(--tmx-border) !important;
+}
+
+/* Upload Cards, Dropzones & Form Panes */
 html[data-tmx-theme="active"] [data-e2e="upload_card"],
 html[data-tmx-theme="active"] [data-e2e="upload-card"],
 html[data-tmx-theme="active"] [class*="upload-card"],
 html[data-tmx-theme="active"] [class*="UploadCard"],
 html[data-tmx-theme="active"] [class*="upload-container"],
 html[data-tmx-theme="active"] [class*="UploadContainer"],
-html[data-tmx-theme="active"] [class*="dropzone"] {
-  background: rgba(18, 9, 34, 0.72) !important;
+html[data-tmx-theme="active"] [class*="dropzone"],
+html[data-tmx-theme="active"] [class*="form-card"],
+html[data-tmx-theme="active"] [class*="preview-card"],
+html[data-tmx-theme="active"] [class*="caption-card"],
+html[data-tmx-theme="active"] [class*="setting-card"] {
+  background: var(--tmx-card) !important;
   backdrop-filter: blur(18px) saturate(140%) !important;
   -webkit-backdrop-filter: blur(18px) saturate(140%) !important;
-  border: 1px solid rgba(192, 132, 252, 0.34) !important;
+  border: 1px solid var(--tmx-border) !important;
   border-radius: 18px !important;
   box-shadow:
-    0 12px 34px rgba(0, 0, 0, 0.48),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+    0 14px 36px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+  color: var(--tmx-ink) !important;
   transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+}
+
+/* Mobile Lite Mode: solid alpha without expensive compositor blur */
+html[data-tmx-theme="active"][data-tmx-lite="true"] [data-e2e="upload_card"],
+html[data-tmx-theme="active"][data-tmx-lite="true"] [data-e2e="upload-card"],
+html[data-tmx-theme="active"][data-tmx-lite="true"] [class*="upload-card"],
+html[data-tmx-theme="active"][data-tmx-lite="true"] [class*="UploadCard"],
+html[data-tmx-theme="active"][data-tmx-lite="true"] [class*="upload-container"],
+html[data-tmx-theme="active"][data-tmx-lite="true"] [class*="UploadContainer"],
+html[data-tmx-theme="active"][data-tmx-lite="true"] [class*="dropzone"],
+html[data-tmx-theme="active"][data-tmx-lite="true"] [class*="form-card"],
+html[data-tmx-theme="active"][data-tmx-lite="true"] [class*="preview-card"] {
+  background: var(--tmx-card-solid) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 html[data-tmx-theme="active"] [class*="upload-card"]:hover,
 html[data-tmx-theme="active"] [class*="dropzone"]:hover {
-  border-color: rgba(216, 180, 254, 0.62) !important;
+  border-color: var(--tmx-accent-2) !important;
   box-shadow:
-    0 14px 38px rgba(88, 28, 135, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+    0 16px 42px var(--tmx-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
 }
 
-/* Touch-friendly subtle glass styling on upload action buttons without altering click bounds */
-html[data-tmx-theme="active"] [data-e2e*="upload"] button,
-html[data-tmx-theme="active"] [class*="upload"] button[class*="primary"] {
+/* Preview Video Frame */
+html[data-tmx-theme="active"] video {
+  border-radius: 14px !important;
+  border: 1px solid var(--tmx-border) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+}
+
+/* TMX Inputs & Textareas inside Studio */
+html[data-tmx-theme="active"] [contenteditable="true"],
+html[data-tmx-theme="active"] textarea,
+html[data-tmx-theme="active"] input[type="text"] {
+  background-color: rgba(7, 3, 18, 0.72) !important;
+  color: var(--tmx-ink) !important;
+  border-color: var(--tmx-border) !important;
   border-radius: 12px !important;
-  box-shadow: 0 4px 18px rgba(139, 92, 246, 0.28) !important;
 }
 
-@media (max-width: 600px) {
+/* TMX Action Buttons */
+html[data-tmx-theme="active"] [data-e2e*="upload"] button,
+html[data-tmx-theme="active"] [data-e2e*="post"] button,
+html[data-tmx-theme="active"] [class*="upload"] button[class*="primary"],
+html[data-tmx-theme="active"] button[class*="Button_primary"] {
+  background: linear-gradient(135deg, var(--tmx-accent), #6d28d9) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 6px 20px var(--tmx-glow) !important;
+}
+
+html[data-tmx-theme="active"] [role="progressbar"] {
+  accent-color: var(--tmx-accent) !important;
+}
+
+@media (max-width: 640px) {
   html[data-tmx-theme="active"] [class*="upload-card"],
   html[data-tmx-theme="active"] [class*="dropzone"] {
     border-radius: 14px !important;

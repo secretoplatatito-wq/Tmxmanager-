@@ -1,8 +1,8 @@
 /**
- * TMX TikTok HQ Bridge — Content Script (Lemur/Chromium MV3 & Firefox MV3)
- * Strict route scoping: full TikTok Studio UI/HUD/theme activates ONLY on /tiktokstudio/upload.
- * Supports recursive Shadow DOM + same-origin iframe input scanning, R1 DataTransfer attachment,
- * bounded-memory File.slice() SHA-256 verification, real DOM progress observation, and collapsible HUD.
+ * TMX TikTok HQ Bridge — Upgraded Content Script (Lemur/Chromium MV3 & Firefox MV3)
+ * Strict route scoping: full TikTok Studio TMX shell, topbar, network telemetry,
+ * input-accept bypass, WebCodecs 4K/8K + 120/240/480 FPS pipeline, and HUD activate
+ * ONLY on /tiktokstudio/upload and tear down cleanly when navigating away.
  */
 (() => {
   const api = globalThis.browser ?? globalThis.chrome;
@@ -19,6 +19,10 @@
   }
 
   let showHudEnabled = true;
+  let mobileLiteMode = false;
+  let autoBypassAccept = true;
+  let tmxStudioShellEnabled = true;
+  let themeAccent = 'obsidian-violet';
   let mainWorldHookActive = false;
   let lastHref = location.href;
   let lastVerifiedFile = null;
@@ -26,13 +30,17 @@
   let lastInspectedMeta = null;
   let lastObservedProgress = null;
   let hudCollapsed = true;
-  let consoleOpen = false;
+  let activeHudTab = 'bridge';
   let isBridgeDispatchingChange = false;
   let keepalivePort = null;
 
+  let topbarHost = null;
+  let topbarShadow = null;
   let hudHost = null;
   let hudShadow = null;
   let activityBuffer = [];
+  let networkBuffer = [];
+  let transferredBytesAccum = 0;
   let bridgeModulesPromise = null;
 
   function isTikTokHost() {
@@ -105,10 +113,13 @@
     if (bridgeModulesPromise) return bridgeModulesPromise;
     bridgeModulesPromise = (async () => {
       try {
-        const engineUrl = api.runtime.getURL('bridge-engine.js');
-        const diagUrl = api.runtime.getURL('diagnostics-engine.js');
-        const [engine, diag] = await Promise.all([import(engineUrl), import(diagUrl)]);
-        return { engine, diag };
+        const [engine, diag, webcodecs, pyBridge] = await Promise.all([
+          import(api.runtime.getURL('bridge-engine.js')),
+          import(api.runtime.getURL('diagnostics-engine.js')),
+          import(api.runtime.getURL('webcodecs-engine.js')).catch(() => null),
+          import(api.runtime.getURL('python-bridge.js')).catch(() => null)
+        ]);
+        return { engine, diag, webcodecs, pyBridge };
       } catch {
         return null;
       }
@@ -144,8 +155,17 @@
     if (!isTopWindow || !document.documentElement) return;
     if (active) {
       document.documentElement.setAttribute('data-tmx-theme', 'active');
+      document.documentElement.setAttribute('data-tmx-accent', themeAccent || 'obsidian-violet');
+      if (mobileLiteMode) {
+        document.documentElement.setAttribute('data-tmx-lite', 'true');
+      } else {
+        document.documentElement.removeAttribute('data-tmx-lite');
+      }
     } else {
       document.documentElement.removeAttribute('data-tmx-theme');
+      document.documentElement.removeAttribute('data-tmx-accent');
+      document.documentElement.removeAttribute('data-tmx-lite');
+      document.body?.classList?.remove('tmx-topbar-mounted');
     }
   }
 
@@ -159,6 +179,8 @@
     try {
       const inputs = root.querySelectorAll?.('input[type="file"]') || [];
       for (const input of inputs) {
+        if (hudHost && hudHost.contains?.(input)) continue;
+        if (topbarHost && topbarHost.contains?.(input)) continue;
         if (!out.some((item) => item.input === input)) {
           const accept = (input.accept || '').toLowerCase();
           const inUploadZone = Boolean(
@@ -178,7 +200,7 @@
     try {
       const all = root.querySelectorAll?.('*') || [];
       for (const el of all) {
-        if (el.shadowRoot) {
+        if (el.shadowRoot && el !== hudHost && el !== topbarHost) {
           scanUploadInputs(el.shadowRoot, depth + 1, out);
         }
         if (el.tagName === 'IFRAME') {
@@ -201,6 +223,29 @@
 
   function findBestUploadInput() {
     return scanUploadInputs()[0]?.input || null;
+  }
+
+  function unlockFileInputs(notify = false) {
+    const candidates = scanUploadInputs();
+    let count = 0;
+    for (const c of candidates) {
+      try {
+        c.input.setAttribute?.('accept', 'video/*,.mp4,.mov,.mkv,.webm,.avi,.flv,.ts,.m4v,.3gp,.ogv');
+        c.input.removeAttribute?.('disabled');
+        count += 1;
+      } catch {
+        // Ignore locked attribute
+      }
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('tmx-unlock-inputs-request'));
+    } catch {
+      // Ignore main-world request error
+    }
+    if (notify) {
+      pushHudLog(count > 0 ? 'ok' : 'warning', `Unlocked ${count} TikTok file input(s) to accept MKV/WEBM/AVI/FLV/TS.`);
+    }
+    return count;
   }
 
   function readFtypBrand(bytes) {
@@ -247,7 +292,7 @@
 
   function pushHudLog(level, msg) {
     const time = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    activityBuffer = [{ time, level, msg }, ...activityBuffer].slice(0, 35);
+    activityBuffer = [{ time, level, msg }, ...activityBuffer].slice(0, 40);
     renderHudConsole();
     sendMessageSafe({
       type: 'TMX_LOG_ACTIVITY',
@@ -259,20 +304,38 @@
 
   function renderHudConsole() {
     if (!hudShadow) return;
-    const list = hudShadow.getElementById('hudConsoleList');
-    if (!list) return;
-    list.innerHTML = '';
-    if (!activityBuffer.length) {
-      const li = document.createElement('li');
-      li.textContent = 'No events logged yet.';
-      list.appendChild(li);
-      return;
+    const list = hudShadow.getElementById?.('hudConsoleList');
+    if (list) {
+      list.innerHTML = '';
+      if (!activityBuffer.length) {
+        const li = document.createElement('li');
+        li.textContent = 'No events logged yet.';
+        list.appendChild(li);
+      } else {
+        for (const item of activityBuffer) {
+          const li = document.createElement('li');
+          li.className = `log-${item.level}`;
+          li.textContent = `[${item.time}] ${item.msg}`;
+          list.appendChild(li);
+        }
+      }
     }
-    for (const item of activityBuffer) {
-      const li = document.createElement('li');
-      li.className = `log-${item.level}`;
-      li.textContent = `[${item.time}] ${item.msg}`;
-      list.appendChild(li);
+
+    const netList = hudShadow.getElementById?.('hudNetList');
+    if (netList) {
+      netList.innerHTML = '';
+      if (!networkBuffer.length) {
+        const li = document.createElement('li');
+        li.textContent = 'No upload XHR/fetch chunks observed yet.';
+        netList.appendChild(li);
+      } else {
+        for (const ev of networkBuffer) {
+          const li = document.createElement('li');
+          li.className = ev.status >= 200 && ev.status < 400 ? 'log-ok' : 'log-warning';
+          li.textContent = `[${ev.transport?.toUpperCase()}] ${ev.method} ${ev.host || 'tiktok'} • ${formatBytesLocal(ev.bodyBytes || 0)} • HTTP ${ev.status || '?'}`;
+          netList.appendChild(li);
+        }
+      }
     }
   }
 
@@ -283,9 +346,18 @@
         const maybe = api.storage.local.get(SETTINGS_KEY, (r) => resolve(r || {}));
         if (maybe && typeof maybe.then === 'function') maybe.then((r) => resolve(r || {})).catch(() => resolve({}));
       });
-      showHudEnabled = stored?.[SETTINGS_KEY]?.showPageGuardHud !== false;
+      const st = stored?.[SETTINGS_KEY] || {};
+      showHudEnabled = st.showPageGuardHud !== false;
+      mobileLiteMode = Boolean(st.mobileLiteMode);
+      autoBypassAccept = st.autoBypassAccept !== false;
+      tmxStudioShellEnabled = st.tmxStudioShellEnabled !== false;
+      themeAccent = st.themeAccent || 'obsidian-violet';
     } catch {
       showHudEnabled = true;
+      mobileLiteMode = false;
+      autoBypassAccept = true;
+      tmxStudioShellEnabled = true;
+      themeAccent = 'obsidian-violet';
     }
     return showHudEnabled;
   }
@@ -297,6 +369,254 @@
       hudHost = null;
       hudShadow = null;
     }
+    if (topbarHost) {
+      topbarHost.remove();
+      topbarHost = null;
+      topbarShadow = null;
+    }
+  }
+
+  function ensureStudioTopbar() {
+    if (!isTopWindow || !isExactUploadRoute() || !tmxStudioShellEnabled || !document.body) {
+      if (topbarHost) {
+        topbarHost.remove();
+        topbarHost = null;
+        topbarShadow = null;
+        document.body?.classList?.remove('tmx-topbar-mounted');
+      }
+      return null;
+    }
+
+    document.body?.classList?.add('tmx-topbar-mounted');
+
+    if (!topbarHost) {
+      topbarHost = document.createElement('div');
+      topbarHost.id = 'tmx-studio-topbar';
+      topbarShadow = topbarHost.attachShadow({ mode: 'open' });
+      topbarShadow.innerHTML = `
+        <style>
+          :host {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 2147483644;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+          }
+          * { box-sizing: border-box; }
+          .bar {
+            min-height: 52px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 6px 14px;
+            background: rgba(8, 3, 18, 0.92);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-bottom: 1px solid rgba(192, 132, 252, 0.36);
+            color: #f5f3ff;
+            font-size: 11.5px;
+          }
+          .bar.lite {
+            background: rgba(8, 3, 18, 0.98);
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+          }
+          .left, .right {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+          }
+          .logo {
+            background: linear-gradient(135deg, #a855f7, rgb(80, 220, 255));
+            color: #05020b;
+            font-weight: 800;
+            font-size: 10px;
+            padding: 4px 8px;
+            border-radius: 8px;
+            letter-spacing: 0.08em;
+          }
+          .title {
+            font-weight: 700;
+            color: #e9d5ff;
+          }
+          .chip {
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 10px;
+            font-weight: 700;
+            border: 1px solid rgba(192, 132, 252, 0.34);
+            background: rgba(255, 255, 255, 0.05);
+            color: #d8b4fe;
+          }
+          .chip.ok {
+            color: #6ee7b7;
+            border-color: rgba(52, 211, 153, 0.44);
+            background: rgba(52, 211, 153, 0.14);
+          }
+          .btn {
+            min-height: 32px;
+            padding: 5px 10px;
+            border-radius: 9px;
+            border: 1px solid rgba(192, 132, 252, 0.36);
+            background: rgba(168, 85, 247, 0.22);
+            color: #fff;
+            font-size: 10.5px;
+            font-weight: 700;
+            cursor: pointer;
+          }
+          .btn.primary {
+            background: linear-gradient(135deg, #a855f7, #6d28d9);
+          }
+          @media (max-width: 720px) {
+            .title, #topSpecChip { display: none; }
+          }
+        </style>
+        <div class="bar ${mobileLiteMode ? 'lite' : ''}" id="topShell">
+          <div class="left">
+            <span class="logo">TMX STUDIO</span>
+            <span class="title">TikTok HQ Bridge Shell</span>
+            <span class="chip ok" id="topStatusChip">BYPASS ACTIVE</span>
+            <span class="chip" id="topSpecChip">No File</span>
+          </div>
+          <div class="right">
+            <input type="file" id="topFileInput" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.flv,.ts,.m4v,.3gp,.ogv" hidden />
+            <button type="button" class="btn primary" id="topPickBtn">Universal Pick</button>
+            <button type="button" class="btn" id="topUnlockBtn">Unlock Inputs</button>
+            <button type="button" class="btn" id="topUpscaleBtn">4K/8K • 480fps</button>
+          </div>
+        </div>
+      `;
+
+      const topFile = topbarShadow.getElementById?.('topFileInput');
+      topbarShadow.getElementById?.('topPickBtn')?.addEventListener('click', () => topFile?.click());
+      topFile?.addEventListener('change', async (e) => {
+        const f = e.target?.files?.[0];
+        if (!f) return;
+        await handleAttachOriginalFileToTikTok(f);
+        e.target.value = '';
+      });
+      topbarShadow.getElementById?.('topUnlockBtn')?.addEventListener('click', () => {
+        unlockFileInputs(true);
+      });
+      topbarShadow.getElementById?.('topUpscaleBtn')?.addEventListener('click', () => {
+        hudCollapsed = false;
+        activeHudTab = 'upscale';
+        ensureHud().then(() => switchHudTab('upscale')).catch(() => {});
+      });
+
+      document.body.appendChild(topbarHost);
+    } else if (topbarShadow) {
+      topbarShadow.getElementById?.('topShell')?.classList?.toggle('lite', mobileLiteMode);
+    }
+
+    return topbarShadow;
+  }
+
+  function switchHudTab(tabName) {
+    activeHudTab = tabName;
+    if (!hudShadow) return;
+    hudShadow.querySelectorAll?.('.hud-tab')?.forEach((btn) => {
+      btn.classList?.toggle('active', btn.dataset?.tab === tabName);
+    });
+    hudShadow.querySelectorAll?.('.hud-pane')?.forEach((pane) => {
+      pane.classList?.toggle('active', pane.id === `hudPane-${tabName}`);
+    });
+  }
+
+  async function runInPageUpscaleAndAttach() {
+    if (!lastVerifiedFile) {
+      pushHudLog('warning', 'Select or attach a video first before running 4K/8K or FPS conversion.');
+      await updateHud('NO FILE', 'Choose a source video first via Universal Pick or Attach Video.', 'warn');
+      return;
+    }
+
+    const resVal = hudShadow?.getElementById?.('hudTargetRes')?.value || '2160x3840';
+    const fpsVal = Number(hudShadow?.getElementById?.('hudTargetFps')?.value || 120);
+    const bitrateVal = Number(hudShadow?.getElementById?.('hudTargetBitrate')?.value || 60);
+    const codecVal = hudShadow?.getElementById?.('hudTargetCodec')?.value || 'h264';
+
+    const mods = await loadBridgeModules();
+    if (!mods?.webcodecs) {
+      pushHudLog('error', 'WebCodecs engine failed to load in this page.');
+      return;
+    }
+
+    openKeepalive();
+    const btn = hudShadow?.getElementById?.('hudRunTranscodeBtn');
+    if (btn) btn.disabled = true;
+
+    try {
+      await updateHud('TRANSCODING', `WebGL2 + WebCodecs encoding ${resVal} @ ${fpsVal} FPS (${bitrateVal} Mbps)...`, 'ok', 'Initializing encoder...', 5);
+      const result = await mods.webcodecs.transcodeVideoWithWebCodecs({
+        file: lastVerifiedFile,
+        resolution: resVal,
+        fps: fpsVal,
+        bitrateMbps: bitrateVal,
+        codec: codecVal,
+        strictBitrate: true,
+        sourceMeta: lastInspectedMeta,
+        onProgress: ({ percent, frame, totalFrames }) => {
+          const fill = hudShadow?.getElementById?.('hudProgressFill');
+          const sub = hudShadow?.getElementById?.('hudSubMeta');
+          if (fill) fill.style.width = `${percent}%`;
+          if (sub) sub.textContent = `WebCodecs ${resVal} @ ${fpsVal} FPS: frame ${frame}/${totalFrames} (${percent}%)`;
+        }
+      });
+
+      const audit = result.audit;
+      pushHudLog(
+        audit.passed ? 'ok' : 'warning',
+        `Post-Encode Audit (${audit.passed ? 'PASS' : 'CHECK'}): ${audit.summary}`
+      );
+      await inspectPageSelectedFile(result.outputFile, 'tmx-webcodecs-upscaled');
+      const targetInput = findBestUploadInput();
+      await attachFileToUploadInput(targetInput, result.outputFile);
+    } catch (err) {
+      const py = mods?.pyBridge;
+      if (py) {
+        const pyProbe = await py.probePythonCompanion().catch(() => ({ available: false }));
+        if (pyProbe.available) {
+          pushHudLog('info', 'Browser WebCodecs rejected profile; delegating to Local Python FFmpeg Companion...');
+          try {
+            const pyRes = await py.transcodeViaPythonCompanion({
+              file: lastVerifiedFile,
+              resolution: resVal,
+              fps: fpsVal,
+              bitrateMbps: bitrateVal,
+              codec: codecVal
+            });
+            pushHudLog(pyRes.audit.passed ? 'ok' : 'warning', `Python FFmpeg Audit: ${pyRes.audit.summary}`);
+            await inspectPageSelectedFile(pyRes.outputFile, 'tmx-python-ffmpeg');
+            await attachFileToUploadInput(findBestUploadInput(), pyRes.outputFile);
+            return;
+          } catch (pyErr) {
+            pushHudLog('error', `Python Companion failed: ${pyErr?.message || pyErr}`);
+          }
+        }
+      }
+
+      pushHudLog('error', err?.message || 'Transcode rejected by device hardware encoder.');
+      await updateHud(
+        'PROFILE ERR',
+        `${err?.message || 'Device WebCodecs rejected profile.'} Run Local Python FFmpeg Companion for unrestricted 8K/480 FPS.`,
+        'error'
+      );
+      await sendMessageSafe({
+        type: 'TMX_RECORD_ERROR',
+        error: {
+          component: 'content-tiktok',
+          code: err?.errorCode || 'WEBCODECS_UNSUPPORTED_PROFILE',
+          operation: 'runInPageUpscaleAndAttach',
+          detail: err?.message || 'WebCodecs profile unsupported'
+        }
+      });
+    } finally {
+      if (btn) btn.disabled = false;
+      closeKeepalive();
+    }
   }
 
   async function ensureHud() {
@@ -306,6 +626,11 @@
     }
     await loadHudPreference();
     applyScopedTheme(true);
+    ensureStudioTopbar();
+
+    if (autoBypassAccept) {
+      unlockFileInputs(false);
+    }
 
     if (!showHudEnabled) {
       if (hudHost) {
@@ -328,142 +653,82 @@
             right: 12px;
             z-index: 2147483645;
             font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-            max-width: min(332px, calc(100vw - 24px));
+            max-width: min(370px, calc(100vw - 24px));
           }
           * { box-sizing: border-box; }
           .hud-shell {
-            background: rgba(11, 5, 24, 0.88);
+            background: rgba(11, 5, 24, 0.9);
             backdrop-filter: blur(18px) saturate(145%);
             -webkit-backdrop-filter: blur(18px) saturate(145%);
-            border: 1px solid rgba(192, 132, 252, 0.44);
+            border: 1px solid rgba(192, 132, 252, 0.46);
             border-radius: 16px;
             padding: 10px 12px;
             color: #f5f3ff;
             font-size: 11.5px;
-            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.14);
           }
-          .hud-top {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
+          .hud-shell.lite {
+            background: rgba(11, 5, 24, 0.98);
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
           }
-          .hud-brand {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            font-weight: 700;
-            color: #e9d5ff;
-            font-size: 12px;
-          }
-          .hud-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 999px;
-            background: #a855f7;
-            box-shadow: 0 0 8px #c084fc;
-          }
-          .hud-actions-mini {
-            display: flex;
-            align-items: center;
-            gap: 5px;
-          }
+          .hud-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+          .hud-brand { display: flex; align-items: center; gap: 6px; font-weight: 700; color: #e9d5ff; font-size: 12px; }
+          .hud-dot { width: 8px; height: 8px; border-radius: 999px; background: #a855f7; box-shadow: 0 0 8px #c084fc; }
+          .hud-actions-mini { display: flex; align-items: center; gap: 5px; }
           .hud-badge {
-            font-size: 9.5px;
-            font-weight: 700;
-            padding: 2px 7px;
-            border-radius: 999px;
-            background: rgba(52, 211, 153, 0.16);
-            color: #6ee7b7;
-            border: 1px solid rgba(52, 211, 153, 0.42);
-            white-space: nowrap;
+            font-size: 9.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+            background: rgba(52, 211, 153, 0.16); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.42); white-space: nowrap;
           }
-          .hud-badge.warn {
-            background: rgba(251, 191, 36, 0.16);
-            color: #fde68a;
-            border-color: rgba(251, 191, 36, 0.42);
-          }
-          .hud-badge.error {
-            background: rgba(251, 113, 133, 0.18);
-            color: #fecdd3;
-            border-color: rgba(251, 113, 133, 0.45);
-          }
+          .hud-badge.warn { background: rgba(251, 191, 36, 0.16); color: #fde68a; border-color: rgba(251, 191, 36, 0.42); }
+          .hud-badge.error { background: rgba(251, 113, 133, 0.18); color: #fecdd3; border-color: rgba(251, 113, 133, 0.45); }
           .hud-icon-btn {
-            background: rgba(255, 255, 255, 0.08);
-            color: #e9d5ff;
-            border: 1px solid rgba(192, 132, 252, 0.28);
-            border-radius: 8px;
-            min-width: 28px;
-            min-height: 28px;
-            padding: 2px 7px;
-            font-size: 11px;
-            font-weight: 700;
-            cursor: pointer;
+            background: rgba(255, 255, 255, 0.08); color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.28);
+            border-radius: 8px; min-width: 28px; min-height: 28px; padding: 2px 7px; font-size: 11px; font-weight: 700; cursor: pointer;
           }
-          .hud-body-wrap {
-            margin-top: 8px;
-            display: flex;
-            flex-direction: column;
-            gap: 7px;
-          }
+          .hud-body-wrap { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
           .hud-body-wrap.hidden { display: none; }
-          .hud-meta {
-            color: #d8b4fe;
-            font-size: 11px;
-            line-height: 1.4;
-            word-break: break-word;
+          .hud-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+          .hud-tab {
+            min-height: 28px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.12);
+            background: rgba(255, 255, 255, 0.05); color: #c4b5fd; font-size: 10px; font-weight: 700; cursor: pointer;
           }
-          .hud-submeta {
-            color: #a78bfa;
-            font-size: 10px;
-            line-height: 1.35;
+          .hud-tab.active {
+            background: linear-gradient(135deg, rgba(168, 85, 247, 0.45), rgba(91, 33, 182, 0.55));
+            color: #fff; border-color: rgba(216, 180, 254, 0.5);
           }
-          .hud-btn-row {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 6px;
+          .hud-pane { display: none; flex-direction: column; gap: 7px; }
+          .hud-pane.active { display: flex; }
+          .hud-meta { color: #d8b4fe; font-size: 11px; line-height: 1.4; word-break: break-word; }
+          .hud-submeta { color: #a78bfa; font-size: 10px; line-height: 1.35; }
+          .hud-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+          .hud-field { display: flex; flex-direction: column; gap: 3px; font-size: 9.5px; color: #c4b5fd; }
+          .hud-select {
+            background: rgba(0, 0, 0, 0.42); color: #fff; border: 1px solid rgba(192, 132, 252, 0.3);
+            border-radius: 8px; padding: 5px 6px; font-size: 10.5px; min-height: 30px;
           }
+          .hud-btn-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
           .hud-btn {
-            min-height: 36px;
-            border-radius: 10px;
-            border: 1px solid rgba(192, 132, 252, 0.32);
-            background: rgba(255, 255, 255, 0.07);
-            color: #f5f3ff;
-            font-size: 10.5px;
-            font-weight: 700;
-            cursor: pointer;
-            padding: 4px 6px;
+            min-height: 34px; border-radius: 10px; border: 1px solid rgba(192, 132, 252, 0.32);
+            background: rgba(255, 255, 255, 0.07); color: #f5f3ff; font-size: 10.5px; font-weight: 700; cursor: pointer; padding: 4px 6px;
           }
-          .hud-btn.primary {
-            background: linear-gradient(135deg, #a855f7, #6d28d9);
-            border-color: rgba(233, 213, 255, 0.45);
-          }
+          .hud-btn.primary { background: linear-gradient(135deg, #a855f7, #6d28d9); border-color: rgba(233, 213, 255, 0.45); }
+          .hud-progress-track { width: 100%; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
+          .hud-progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #a855f7, rgb(80, 220, 255)); transition: width 0.18s ease; }
           .hud-console {
-            display: none;
-            background: rgba(0, 0, 0, 0.42);
-            border: 1px solid rgba(192, 132, 252, 0.24);
-            border-radius: 10px;
-            padding: 6px 8px;
-            max-height: 120px;
-            overflow-y: auto;
+            background: rgba(0, 0, 0, 0.44); border: 1px solid rgba(192, 132, 252, 0.24);
+            border-radius: 10px; padding: 6px 8px; max-height: 110px; overflow-y: auto;
           }
-          .hud-console.open { display: block; }
           .hud-console ul {
-            margin: 0;
-            padding: 0;
-            list-style: none;
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-            font-size: 9.5px;
+            margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px;
           }
           .log-ok { color: #6ee7b7; }
           .log-warning { color: #fde68a; }
           .log-error { color: #fecdd3; }
           .log-info { color: #ddd6fe; }
         </style>
-        <div class="hud-shell">
+        <div class="hud-shell ${mobileLiteMode ? 'lite' : ''}" id="hudShell">
           <div class="hud-top">
             <div class="hud-brand">
               <span class="hud-dot"></span>
@@ -475,42 +740,97 @@
             </div>
           </div>
           <div class="hud-body-wrap ${hudCollapsed ? 'hidden' : ''}" id="hudBodyWrap">
-            <div class="hud-meta" id="hudBody">Scanning TikTok Studio uploader...</div>
-            <div class="hud-submeta" id="hudSubMeta">Original bytes preserved locally • Mode 1</div>
-            <input type="file" id="tmxShadowFileInput" accept="video/*,.mp4,.mov,.mkv,.webm" hidden />
-            <div class="hud-btn-row">
-              <button type="button" class="hud-btn primary" id="hudAttachBtn">Attach Video</button>
-              <button type="button" class="hud-btn" id="hudRescanBtn">Re-Scan</button>
-              <button type="button" class="hud-btn" id="hudConsoleBtn">Console</button>
+            <div class="hud-tabs">
+              <button type="button" class="hud-tab ${activeHudTab === 'bridge' ? 'active' : ''}" data-tab="bridge">Bridge</button>
+              <button type="button" class="hud-tab ${activeHudTab === 'upscale' ? 'active' : ''}" data-tab="upscale">4K/8K • FPS</button>
+              <button type="button" class="hud-tab ${activeHudTab === 'logs' ? 'active' : ''}" data-tab="logs">Net &amp; Logs</button>
             </div>
-            <div class="hud-console ${consoleOpen ? 'open' : ''}" id="hudConsoleWrap">
-              <ul id="hudConsoleList"></ul>
+
+            <div class="hud-pane ${activeHudTab === 'bridge' ? 'active' : ''}" id="hudPane-bridge">
+              <div class="hud-meta" id="hudBody">Scanning TikTok Studio uploader...</div>
+              <div class="hud-submeta" id="hudSubMeta">Original bytes preserved locally • Mode 1</div>
+              <div class="hud-progress-track" id="hudProgressTrack"><div class="hud-progress-fill" id="hudProgressFill"></div></div>
+              <input type="file" id="tmxShadowFileInput" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.flv,.ts,.m4v,.3gp,.ogv" hidden />
+              <div class="hud-btn-row">
+                <button type="button" class="hud-btn primary" id="hudAttachBtn">Attach Video</button>
+                <button type="button" class="hud-btn" id="hudRescanBtn">Re-Scan</button>
+                <button type="button" class="hud-btn" id="hudCopyHashBtn" disabled>Copy SHA</button>
+              </div>
+            </div>
+
+            <div class="hud-pane ${activeHudTab === 'upscale' ? 'active' : ''}" id="hudPane-upscale">
+              <div class="hud-grid">
+                <label class="hud-field">
+                  <span>Upscale Target</span>
+                  <select class="hud-select" id="hudTargetRes">
+                    <option value="source">Keep Source</option>
+                    <option value="1080x1920">1080×1920 (FHD 9:16)</option>
+                    <option value="2160x3840" selected>2160×3840 (4K 9:16)</option>
+                    <option value="3840x2160">3840×2160 (4K 16:9)</option>
+                    <option value="4320x7680">4320×7680 (8K 9:16)</option>
+                    <option value="7680x4320">7680×4320 (8K 16:9)</option>
+                  </select>
+                </label>
+                <label class="hud-field">
+                  <span>Frame Rate</span>
+                  <select class="hud-select" id="hudTargetFps">
+                    <option value="60">60 FPS</option>
+                    <option value="120" selected>120 FPS</option>
+                    <option value="240">240 FPS</option>
+                    <option value="480">480 FPS</option>
+                  </select>
+                </label>
+                <label class="hud-field">
+                  <span>Locked Bitrate</span>
+                  <select class="hud-select" id="hudTargetBitrate">
+                    <option value="18">18 Mbps</option>
+                    <option value="45">45 Mbps</option>
+                    <option value="80" selected>80 Mbps</option>
+                    <option value="140">140 Mbps</option>
+                    <option value="240">240 Mbps (8K)</option>
+                  </select>
+                </label>
+                <label class="hud-field">
+                  <span>Output Codec</span>
+                  <select class="hud-select" id="hudTargetCodec">
+                    <option value="h264" selected>H.264 (MP4)</option>
+                    <option value="hevc">H.265 / HEVC</option>
+                    <option value="vp9">VP9 (MP4)</option>
+                    <option value="av1">AV1 (MP4)</option>
+                  </select>
+                </label>
+              </div>
+              <button type="button" class="hud-btn primary" id="hudRunTranscodeBtn">Upscale / Convert &amp; Attach to TikTok</button>
+            </div>
+
+            <div class="hud-pane ${activeHudTab === 'logs' ? 'active' : ''}" id="hudPane-logs">
+              <div class="hud-console"><ul id="hudNetList"></ul></div>
+              <div class="hud-console"><ul id="hudConsoleList"></ul></div>
             </div>
           </div>
         </div>
       `;
 
-      const toggleBtn = hudShadow.getElementById('hudToggleBtn');
-      const bodyWrap = hudShadow.getElementById('hudBodyWrap');
-      const attachBtn = hudShadow.getElementById('hudAttachBtn');
-      const shadowFileInput = hudShadow.getElementById('tmxShadowFileInput');
-      const rescanBtn = hudShadow.getElementById('hudRescanBtn');
-      const consoleBtn = hudShadow.getElementById('hudConsoleBtn');
-      const consoleWrap = hudShadow.getElementById('hudConsoleWrap');
+      const toggleBtn = hudShadow.getElementById?.('hudToggleBtn');
+      const bodyWrap = hudShadow.getElementById?.('hudBodyWrap');
+      const attachBtn = hudShadow.getElementById?.('hudAttachBtn');
+      const shadowFileInput = hudShadow.getElementById?.('tmxShadowFileInput');
+      const rescanBtn = hudShadow.getElementById?.('hudRescanBtn');
+      const runTranscodeBtn = hudShadow.getElementById?.('hudRunTranscodeBtn');
+      const copyHashBtn = hudShadow.getElementById?.('hudCopyHashBtn');
 
       toggleBtn?.addEventListener('click', () => {
         hudCollapsed = !hudCollapsed;
-        bodyWrap?.classList.toggle('hidden', hudCollapsed);
+        bodyWrap?.classList?.toggle('hidden', hudCollapsed);
         if (toggleBtn) toggleBtn.textContent = hudCollapsed ? '+' : '−';
       });
 
-      consoleBtn?.addEventListener('click', () => {
-        consoleOpen = !consoleOpen;
-        consoleWrap?.classList.toggle('open', consoleOpen);
-        renderHudConsole();
+      hudShadow.querySelectorAll?.('.hud-tab')?.forEach((btn) => {
+        btn.addEventListener('click', () => switchHudTab(btn.dataset?.tab || 'bridge'));
       });
 
       rescanBtn?.addEventListener('click', () => {
+        unlockFileInputs(true);
         reportPageStatus(true);
       });
 
@@ -525,29 +845,60 @@
         e.target.value = '';
       });
 
+      runTranscodeBtn?.addEventListener('click', () => {
+        runInPageUpscaleAndAttach().catch(() => {});
+      });
+
+      copyHashBtn?.addEventListener('click', async () => {
+        if (!lastVerifiedHash) return;
+        try {
+          await navigator.clipboard.writeText(lastVerifiedHash);
+          copyHashBtn.textContent = 'Copied ✓';
+          setTimeout(() => { copyHashBtn.textContent = 'Copy SHA'; }, 1300);
+        } catch {
+          pushHudLog('warning', 'Clipboard copy denied on page.');
+        }
+      });
+
       document.body.appendChild(hudHost);
       renderHudConsole();
+    } else if (hudShadow) {
+      const shell = hudShadow.getElementById?.('hudShell');
+      shell?.classList?.toggle('lite', mobileLiteMode);
     }
     return hudShadow;
   }
 
-  async function updateHud(badgeText, bodyText, statusKind = 'ok', subMetaText = null) {
+  async function updateHud(badgeText, bodyText, statusKind = 'ok', subMetaText = null, progressPct = null) {
     const shadow = await ensureHud();
     if (!shadow) return;
-    const badge = shadow.getElementById('hudBadge');
-    const body = shadow.getElementById('hudBody');
-    const subMeta = shadow.getElementById('hudSubMeta');
+    const badge = shadow.getElementById?.('hudBadge');
+    const body = shadow.getElementById?.('hudBody');
+    const subMeta = shadow.getElementById?.('hudSubMeta');
+    const progFill = shadow.getElementById?.('hudProgressFill');
+    const copyHashBtn = shadow.getElementById?.('hudCopyHashBtn');
     if (badge) {
       badge.textContent = badgeText;
       badge.className = statusKind === 'ok' ? 'hud-badge' : `hud-badge ${statusKind}`;
     }
     if (body) body.textContent = bodyText;
     if (subMeta && subMetaText) subMeta.textContent = subMetaText;
+    if (progFill && Number.isFinite(progressPct)) {
+      progFill.style.width = `${Math.max(0, Math.min(100, progressPct))}%`;
+    }
+    if (copyHashBtn) {
+      copyHashBtn.disabled = !lastVerifiedHash;
+    }
+
+    if (topbarShadow) {
+      const topStatus = topbarShadow.getElementById?.('topStatusChip');
+      if (topStatus) topStatus.textContent = badgeText;
+    }
   }
 
   /**
-   * R1 Native Attachment: assigns the unmodified File onto TikTok Studio's <input type="file">
-   * using DataTransfer without copying multi-GB bytes in memory.
+   * R1 Native Attachment: widens input accept filter if enabled and assigns the unmodified
+   * or locally verified File onto TikTok Studio's <input type="file"> via DataTransfer.
    */
   async function attachFileToUploadInput(input, file) {
     if (!input) {
@@ -566,6 +917,10 @@
     }
 
     try {
+      if (autoBypassAccept) {
+        input.setAttribute?.('accept', 'video/*,.mp4,.mov,.mkv,.webm,.avi,.flv,.ts,.m4v,.3gp,.ogv');
+        input.removeAttribute?.('disabled');
+      }
       const dt = new DataTransfer();
       dt.items.add(file);
       isBridgeDispatchingChange = true;
@@ -595,6 +950,7 @@
   async function inspectPageSelectedFile(file, sourceTag) {
     if (!file) return;
     openKeepalive();
+    transferredBytesAccum = 0;
     try {
       const mods = await loadBridgeModules();
       const headLen = Math.min(file.size, 4 * 1024 * 1024);
@@ -620,6 +976,8 @@
             videoProfile: fullMeta.videoProfile ?? tailMeta.videoProfile,
             bitDepth: fullMeta.bitDepth ?? tailMeta.bitDepth,
             pixelFormat: fullMeta.pixelFormat ?? tailMeta.pixelFormat,
+            videoBitrateBps: fullMeta.videoBitrateBps ?? tailMeta.videoBitrateBps,
+            estimatedContainerBitrateBps: fullMeta.estimatedContainerBitrateBps ?? tailMeta.estimatedContainerBitrateBps,
             colorPrimaries: fullMeta.colorPrimaries ?? tailMeta.colorPrimaries,
             transferCharacteristics: fullMeta.transferCharacteristics ?? tailMeta.transferCharacteristics,
             matrixCoefficients: fullMeta.matrixCoefficients ?? tailMeta.matrixCoefficients,
@@ -634,12 +992,14 @@
           };
         }
 
-        await updateHud('HASHING', `Verifying SHA-256 of ${file.name} (${formatBytesLocal(file.size)})...`, 'ok');
+        await updateHud('HASHING', `Verifying SHA-256 of ${file.name} (${formatBytesLocal(file.size)})...`, 'ok', null, 4);
         integrity = await mods.engine.computeFileIntegrity(file, {
           onProgress: ({ percent }) => {
-            if (hudShadow && percent % 20 === 0) {
-              const sub = hudShadow.getElementById('hudSubMeta');
+            if (hudShadow && percent % 10 === 0) {
+              const sub = hudShadow.getElementById?.('hudSubMeta');
+              const fill = hudShadow.getElementById?.('hudProgressFill');
               if (sub) sub.textContent = `Streaming File.slice() SHA-256: ${percent}%`;
+              if (fill) fill.style.width = `${percent}%`;
             }
           }
         });
@@ -659,15 +1019,29 @@
       lastInspectedMeta = fullMeta;
 
       const shortHash = sha256 ? `${sha256.slice(0, 12)}...` : 'unavailable';
+      const fpsStr = fullMeta?.fps ? ` @ ${fullMeta.fps}fps` : '';
+      const bps = fullMeta?.videoBitrateBps ?? fullMeta?.estimatedContainerBitrateBps;
+      const mbpsStr = bps ? ` • ${(bps / 1_000_000).toFixed(1)} Mbps` : '';
       const codecBit = fullMeta?.videoCodec
-        ? `${fullMeta.videoCodec}${fullMeta.width ? ` ${fullMeta.width}x${fullMeta.height}` : ''}`
+        ? `${fullMeta.videoCodec}${fullMeta.width ? ` ${fullMeta.width}x${fullMeta.height}` : ''}${fpsStr}${mbpsStr}`
         : containerHint;
+
+      if (topbarShadow) {
+        const specChip = topbarShadow.getElementById?.('topSpecChip');
+        if (specChip) specChip.textContent = `${file.name} • ${codecBit}`;
+      }
+
+      const isUnsupportedContainer = /AVI|FLV|MPEG-TS|Ogg|Matroska|WebM/i.test(fullMeta?.containerFormat || '');
+      if (isUnsupportedContainer) {
+        pushHudLog('warning', `Container "${fullMeta.containerFormat}" may be rejected by TikTok; open "4K/8K • FPS" tab to bypass/convert to MP4.`);
+      }
 
       await updateHud(
         unchangedFromPrevious ? 'BYTES MATCH' : 'BYTE LOCKED',
         `${file.name} (${formatBytesLocal(file.size)}) • ${codecBit}`,
-        'ok',
-        `SHA-256 (${integrity?.mode || 'verified'}): ${shortHash}`
+        isUnsupportedContainer ? 'warn' : 'ok',
+        `SHA-256 (${integrity?.mode || 'verified'}): ${shortHash}`,
+        100
       );
 
       pushHudLog('ok', `Verified ${file.name} • ${codecBit} • SHA-256 ${shortHash}`);
@@ -697,6 +1071,10 @@
 
   function observeTikTokUploadDomState() {
     if (!isTopWindow || !isExactUploadRoute()) return;
+
+    if (autoBypassAccept) {
+      unlockFileInputs(false);
+    }
 
     const progressEl =
       document.querySelector('[role="progressbar"][aria-valuenow]') ||
@@ -736,7 +1114,9 @@
       updateHud(
         observedPercent >= 100 ? 'UPLOADED' : `UP ${observedPercent}%`,
         `TikTok Studio upload progress observed: ${observedPercent}%`,
-        'ok'
+        'ok',
+        null,
+        observedPercent
       );
       sendMessageSafe({
         type: 'TMX_UPLOAD_STATE_OBSERVED',
@@ -814,6 +1194,7 @@
 
   window.addEventListener('tmx-main-world-ready', () => {
     mainWorldHookActive = true;
+    if (autoBypassAccept) unlockFileInputs(false);
   });
   window.addEventListener('tmx-route-change', onPossibleRouteChange);
   window.addEventListener('popstate', onPossibleRouteChange);
@@ -828,6 +1209,39 @@
       pushHudLog('info', `File System Access picker chose ${e.detail.name} (${formatBytesLocal(e.detail.size || 0)}).`);
     }
   });
+  window.addEventListener('tmx-upload-network-progress', (e) => {
+    if (!isExactUploadRoute() || !e?.detail) return;
+    const { percent, loaded, total } = e.detail;
+    if (hudShadow && Number.isFinite(percent)) {
+      const fill = hudShadow.getElementById?.('hudProgressFill');
+      const sub = hudShadow.getElementById?.('hudSubMeta');
+      if (fill) fill.style.width = `${percent}%`;
+      if (sub) sub.textContent = `Stage C Live XHR: ${formatBytesLocal(loaded)} / ${formatBytesLocal(total)} (${percent}%)`;
+    }
+  });
+  window.addEventListener('tmx-upload-network-event', (e) => {
+    if (!isExactUploadRoute() || !e?.detail) return;
+    const ev = e.detail;
+    networkBuffer = [ev, ...networkBuffer].slice(0, 25);
+    if (ev.bodyBytes > 0 && ev.status >= 200 && ev.status < 400) {
+      transferredBytesAccum += ev.bodyBytes;
+    }
+    renderHudConsole();
+    if (ev.bodyBytes > 0) {
+      const deltaNote = lastVerifiedFile
+        ? ` (Sent ${formatBytesLocal(transferredBytesAccum)} vs Original ${formatBytesLocal(lastVerifiedFile.size)})`
+        : '';
+      sendMessageSafe({
+        type: 'TMX_UPLOAD_STATE_OBSERVED',
+        uploadStatus: ev.status >= 200 && ev.status < 400 ? 'uploading' : 'error',
+        transferredMeta: {
+          ...(lastInspectedMeta || {}),
+          fileSizeBytes: transferredBytesAccum || ev.bodyBytes
+        },
+        logMessage: `${ev.transport?.toUpperCase()} ${ev.method} ${ev.host || 'tiktok'} -> HTTP ${ev.status} (${formatBytesLocal(ev.bodyBytes)})${deltaNote}`
+      });
+    }
+  });
 
   let domScanTimer = null;
   const observer = new MutationObserver(() => {
@@ -837,9 +1251,7 @@
     domScanTimer = setTimeout(() => {
       domScanTimer = null;
       observeTikTokUploadDomState();
-      if (!lastVerifiedFile && isTopWindow && !findBestUploadInput()) {
-        // Keep watching until React mounts the uploader input
-      }
+      if (autoBypassAccept) unlockFileInputs(false);
     }, 350);
   });
 
@@ -857,7 +1269,8 @@
       if (isBridgeDispatchingChange || !isExactUploadRoute()) return;
       const target = event.target;
       if (!(target instanceof HTMLInputElement) || target.type !== 'file') return;
-      if (hudHost && hudHost.contains(target)) return;
+      if (hudHost && hudHost.contains?.(target)) return;
+      if (topbarHost && topbarHost.contains?.(target)) return;
       const file = target.files?.[0];
       if (file) inspectPageSelectedFile(file, 'page-input-selected');
     },
@@ -869,7 +1282,7 @@
     (event) => {
       if (!isExactUploadRoute()) return;
       const file = event.dataTransfer?.files?.[0];
-      if (file && (file.type.startsWith('video/') || /\.(mp4|mov|mkv|webm)$/i.test(file.name))) {
+      if (file && (file.type.startsWith('video/') || /\.(mp4|mov|mkv|webm|avi|flv|ts|m4v|3gp|ogv)$/i.test(file.name))) {
         inspectPageSelectedFile(file, 'page-drop-selected');
       }
     },
@@ -881,6 +1294,10 @@
 
     if (message.type === 'TMX_SETTINGS_UPDATED') {
       showHudEnabled = message.settings?.showPageGuardHud !== false;
+      mobileLiteMode = Boolean(message.settings?.mobileLiteMode);
+      autoBypassAccept = message.settings?.autoBypassAccept !== false;
+      tmxStudioShellEnabled = message.settings?.tmxStudioShellEnabled !== false;
+      themeAccent = message.settings?.themeAccent || 'obsidian-violet';
       ensureHud().catch(() => {});
       sendResponse({ ok: true });
       return false;
@@ -892,6 +1309,7 @@
       const input = candidates[0]?.input || null;
       const attachedFile = input?.files?.[0] || lastVerifiedFile || null;
       if (message.type === 'TMX_RESCAN_UPLOADER') {
+        if (exactRoute && autoBypassAccept) unlockFileInputs(true);
         reportPageStatus(true);
       }
       sendResponse({

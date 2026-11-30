@@ -13,9 +13,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   warnBeforeConversion: true,
   detailedDiagnostics: true,
   showPageGuardHud: true,
+  mobileLiteMode: false,
+  autoBypassAccept: true,
+  strictBitrateLock: true,
+  tmxStudioShellEnabled: true,
   preferredChunkSizeMb: 10,
   processingMode: 'original_preservation',
-  themeAccent: 'obsidian-violet' // 'obsidian-violet' | 'midnight-plum' | 'neon-amethyst'
+  themeAccent: 'obsidian-violet' // 'obsidian-violet' | 'midnight-plum' | 'neon-amethyst' | 'cyan-telemetry'
 });
 
 export const TIKTOK_GUIDELINES = Object.freeze({
@@ -420,6 +424,54 @@ export function inspectBinaryMediaHeader(arrayBuffer, fileName = '', mimeType = 
     if (result.durationSeconds && result.durationSeconds > 0 && actualSize > 0 && !result.videoBitrateBps) {
       result.estimatedContainerBitrateBps = Math.round((actualSize * 8) / result.durationSeconds);
     }
+    finalizeUnavailableFields(result);
+    return result;
+  }
+
+  // RIFF / AVI
+  if (readAscii(view, 0, 4) === 'RIFF' && readAscii(view, 8, 4) === 'AVI ') {
+    result.containerFormat = 'AVI (RIFF — requires remux/transcode)';
+    result.atomTree.push({ type: 'RIFF', offset: 0, size: view.getUint32(4, true) + 8, depth: 0 });
+    const headerAscii = readAscii(view, 0, Math.min(bytes.byteLength, 4096));
+    if (/H264|X264|avc1/i.test(headerAscii)) result.videoCodec = 'H.264 / AVC';
+    else if (/HEVC|H265/i.test(headerAscii)) result.videoCodec = 'H.265 / HEVC';
+    else if (/XVID|DIVX/i.test(headerAscii)) result.videoCodec = 'MPEG-4 ASP (Xvid/DivX)';
+    for (let i = 12; i + 40 < Math.min(bytes.byteLength, 2048); i += 2) {
+      if (readAscii(view, i, 4) === 'avih' && i + 48 <= bytes.byteLength) {
+        const microSecPerFrame = view.getUint32(i + 8, true);
+        const w = view.getUint32(i + 40, true);
+        const h = view.getUint32(i + 44, true);
+        if (w > 0 && w <= 8192) result.width = w;
+        if (h > 0 && h <= 8192) result.height = h;
+        if (microSecPerFrame > 0) result.fps = Number((1_000_000 / microSecPerFrame).toFixed(2));
+        break;
+      }
+    }
+    if (result.width && result.height) result.aspectRatio = computeAspectRatioLabel(result.width, result.height);
+    finalizeUnavailableFields(result);
+    return result;
+  }
+
+  // FLV (Flash Video)
+  if (bytes[0] === 0x46 && bytes[1] === 0x4c && bytes[2] === 0x56) {
+    result.containerFormat = 'FLV (Flash Video — requires remux/transcode)';
+    result.atomTree.push({ type: 'FLV', offset: 0, size: actualSize, depth: 0 });
+    finalizeUnavailableFields(result);
+    return result;
+  }
+
+  // MPEG-TS (0x47 sync byte every 188 bytes)
+  if (bytes[0] === 0x47 && bytes.byteLength >= 377 && bytes[188] === 0x47 && bytes[376] === 0x47) {
+    result.containerFormat = 'MPEG-TS (Transport Stream — requires remux/transcode)';
+    result.atomTree.push({ type: 'TS_SYNC', offset: 0, size: actualSize, depth: 0 });
+    finalizeUnavailableFields(result);
+    return result;
+  }
+
+  // Ogg Video
+  if (readAscii(view, 0, 4) === 'OggS') {
+    result.containerFormat = 'Ogg Media (OGV — requires transcode to MP4)';
+    result.atomTree.push({ type: 'OggS', offset: 0, size: actualSize, depth: 0 });
     finalizeUnavailableFields(result);
     return result;
   }
@@ -1279,6 +1331,72 @@ export function buildFourStageComparison({
       }
     ]
   };
+}
+
+export function verifyMediaTargetMatch(actualMeta, targets = {}) {
+  if (!actualMeta) {
+    return { passed: false, checks: [], byteRateBytesPerSec: null, summary: 'No inspected metadata.' };
+  }
+  const {
+    targetWidth = null,
+    targetHeight = null,
+    targetFps = null,
+    targetBitrateMbps = null,
+    bitrateTolerancePct = 25
+  } = targets;
+
+  const checks = [];
+  if (targetWidth && targetHeight) {
+    const ok = actualMeta.width === targetWidth && actualMeta.height === targetHeight;
+    checks.push({
+      metric: 'resolution',
+      expected: `${targetWidth}x${targetHeight}`,
+      actual: actualMeta.width && actualMeta.height ? `${actualMeta.width}x${actualMeta.height}` : 'Unavailable',
+      ok
+    });
+  }
+
+  if (targetFps) {
+    const actualFps = Number(actualMeta.fps || 0);
+    const ok = actualFps > 0 && Math.abs(actualFps - targetFps) <= 0.5;
+    checks.push({
+      metric: 'fps',
+      expected: `${targetFps} FPS`,
+      actual: actualMeta.fps ? `${actualMeta.fps} FPS` : 'Unavailable',
+      ok
+    });
+  }
+
+  const measuredBps = actualMeta.videoBitrateBps ?? actualMeta.estimatedContainerBitrateBps ?? null;
+  const byteRateBytesPerSec =
+    actualMeta.durationSeconds && actualMeta.durationSeconds > 0 && actualMeta.fileSizeBytes > 0
+      ? Number((actualMeta.fileSizeBytes / actualMeta.durationSeconds).toFixed(2))
+      : measuredBps
+      ? Number((measuredBps / 8).toFixed(2))
+      : null;
+
+  if (targetBitrateMbps && measuredBps) {
+    const actualMbps = Number((measuredBps / 1_000_000).toFixed(2));
+    const deltaPct = Number((Math.abs(actualMbps - targetBitrateMbps) / Math.max(1, targetBitrateMbps) * 100).toFixed(1));
+    checks.push({
+      metric: 'bitrate',
+      expected: `${targetBitrateMbps} Mbps (${Math.round((targetBitrateMbps * 1_000_000) / 8)} B/s)`,
+      actual: `${actualMbps} Mbps (${byteRateBytesPerSec ?? Math.round(measuredBps / 8)} B/s, Δ ${deltaPct}%)`,
+      deltaPct,
+      ok: deltaPct <= bitrateTolerancePct
+    });
+  } else if (targetBitrateMbps) {
+    checks.push({
+      metric: 'bitrate',
+      expected: `${targetBitrateMbps} Mbps`,
+      actual: 'Unavailable',
+      ok: false
+    });
+  }
+
+  const passed = checks.length > 0 && checks.every((c) => c.ok);
+  const summary = checks.map((c) => `${c.metric}: ${c.actual} (${c.ok ? 'PASS' : `EXPECTED ${c.expected}`})`).join(' • ');
+  return { passed, checks, byteRateBytesPerSec, summary };
 }
 
 export function formatBytes(bytes) {

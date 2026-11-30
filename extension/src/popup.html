@@ -14,7 +14,7 @@
         <div class="brand-badge" aria-hidden="true">TMX</div>
         <div class="brand-copy">
           <h1>TMX TikTok HQ Bridge</h1>
-          <p class="subtitle" id="headerSubtitle">Lemur &amp; MV3 Companion • Immutable Upload Prep</p>
+          <p class="subtitle" id="headerSubtitle">Lemur &amp; MV3 Studio • 4K/8K • 480 FPS • Byte-Exact</p>
         </div>
         <span class="status-pill" id="connectionPill">READY</span>
       </div>
@@ -32,9 +32,12 @@
         <div class="glass-card">
           <div class="card-head-row">
             <h2>Bridge Telemetry</h2>
-            <span class="score-pill" id="readinessPill">Score: —</span>
+            <span class="score-pill tabular" id="readinessPill">Score: —</span>
           </div>
-          <div class="kv-grid">
+          <div class="readiness-track" aria-hidden="true">
+            <div class="readiness-fill" id="readinessBarFill"></div>
+          </div>
+          <div class="kv-grid tabular">
             <div class="kv-item"><span>Browser Target</span><strong id="dashBrowserEnv">Probing...</strong></div>
             <div class="kv-item"><span>TikTok Studio Route</span><strong id="dashTikTokPage">Scanning tab...</strong></div>
             <div class="kv-item"><span>Viewport / UA Mode</span><strong id="dashDesktopMode">Checking UA...</strong></div>
@@ -43,9 +46,9 @@
             <div class="kv-item"><span>Byte Integrity</span><strong id="dashIntegrity">Unverified</strong></div>
           </div>
           <div class="action-row">
-            <button type="button" class="btn-primary" id="btnQuickPick">Select Video</button>
+            <button type="button" class="btn-primary" id="btnQuickPick">Select Any Video</button>
             <button type="button" class="btn-secondary" id="btnOpenStudio">Open TikTok Studio</button>
-            <button type="button" class="btn-secondary" id="btnRescanTab">Re-Scan Tab</button>
+            <button type="button" class="btn-secondary" id="btnRescanTab">Re-Scan &amp; Unlock</button>
             <button type="button" class="btn-secondary" id="btnInspectPublished">Inspect Page Video</button>
           </div>
           <ul class="diag-list compact-list" id="readinessChecklist"></ul>
@@ -69,7 +72,7 @@
               </tbody>
             </table>
           </div>
-          <p class="hint" id="publishedTelemetryNote">Stage D measures real &lt;video&gt; element dimensions and playback telemetry on TikTok tabs.</p>
+          <p class="hint" id="publishedTelemetryNote">Stage C monitors TikTok Studio XHR/fetch bytes; Stage D inspects live &lt;video&gt; playback.</p>
         </div>
 
         <div class="glass-card">
@@ -86,9 +89,9 @@
       <!-- TAB 2: DEEP INSPECTOR -->
       <section class="panel" id="panel-inspector">
         <div class="glass-card">
-          <h2>Deep Video, Color, Rotation &amp; Audio Inspector</h2>
-          <p class="hint">Parses ISOBMFF (ftyp, mvhd, tkhd, stts, stss, stsd, hvcC, avcC, av1C, dvcC, colr, clli, mdcv, btrt) and EBML headers via bounded File.slice(). Missing tags stay marked Unavailable.</p>
-          <div class="kv-grid" id="inspectorGrid">
+          <h2>Deep Video, Color, Bitrate &amp; Byte-Rate Inspector</h2>
+          <p class="hint">Parses ISOBMFF, EBML (MKV/WebM), RIFF/AVI, FLV, MPEG-TS &amp; Ogg headers via bounded File.slice(). Unavailable atoms remain marked honestly.</p>
+          <div class="kv-grid tabular" id="inspectorGrid">
             <div class="kv-item"><span>File Name</span><strong id="inspFileName">—</strong></div>
             <div class="kv-item"><span>File Size</span><strong id="inspSize">—</strong></div>
             <div class="kv-item"><span>Container / Brand</span><strong id="inspContainer">—</strong></div>
@@ -101,6 +104,7 @@
             <div class="kv-item"><span>Profile / Bit Depth</span><strong id="inspProfile">—</strong></div>
             <div class="kv-item"><span>Pixel Format</span><strong id="inspPixelFormat">—</strong></div>
             <div class="kv-item"><span>Bitrate (V / A)</span><strong id="inspVideoBitrate">—</strong></div>
+            <div class="kv-item"><span>Measured Byte Rate</span><strong id="inspByteRate">—</strong></div>
             <div class="kv-item"><span>Color Primaries</span><strong id="inspColorPrimaries">—</strong></div>
             <div class="kv-item"><span>Transfer / Matrix</span><strong id="inspTransferMatrix">—</strong></div>
             <div class="kv-item"><span>HDR / Dolby Vision</span><strong id="inspHdr">—</strong></div>
@@ -110,7 +114,10 @@
           </div>
 
           <div class="hash-box">
-            <span>Immutable SHA-256 Digest (Full Streaming Verification)</span>
+            <div class="hash-head-row">
+              <span>Immutable SHA-256 Digest (Full Streaming Verification)</span>
+              <button type="button" class="btn-mini" id="btnCopySha256">Copy SHA</button>
+            </div>
             <code id="inspSha256">Not computed yet</code>
           </div>
 
@@ -134,6 +141,7 @@
           <textarea id="handoffJsonInput" class="glass-input" rows="3" placeholder='{"bridgeProtocol":"tmx-handoff-v2", ...}'></textarea>
           <div class="action-row">
             <button type="button" class="btn-secondary" id="btnVerifyHandoff">Verify Android Manifest</button>
+            <button type="button" class="btn-secondary" id="btnFillHandoffSample">Build Local Template</button>
           </div>
           <p class="status-log" id="handoffVerifyResult">Awaiting Android handoff JSON.</p>
         </div>
@@ -142,21 +150,21 @@
       <!-- TAB 3: PROCESS & UPLOAD -->
       <section class="panel" id="panel-upload">
         <div class="glass-card">
-          <h2>Media Selection &amp; 20 GB Feasibility</h2>
-          <input type="file" id="videoFileInput" accept="video/*,.mp4,.mov,.mkv,.webm" hidden />
+          <h2>Media Selection &amp; Format Bypass</h2>
+          <input type="file" id="videoFileInput" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.flv,.ts,.m4v,.3gp,.ogv" hidden />
           <div class="drop-zone" id="dropZone" role="button" tabindex="0">
             <div class="pulse-ring"></div>
-            <strong id="uploadFileName">Tap to choose original video file</strong>
+            <strong id="uploadFileName">Tap to choose any video (MP4, MOV, MKV, WEBM, AVI, TS)</strong>
             <span id="uploadFileMeta">Streams via 4 MB File.slice() windows • Safe up to 20 GB locally</span>
           </div>
           <div class="banner-note" id="largeFileBanner">
-            Local inspection &amp; chunked streaming support up to 20 GB in 4 MB RAM windows. TikTok Content Posting API documents a 4 GB limit; web acceptance above 4 GB is UNVERIFIED.
+            Unsupported containers &amp; low-res/low-FPS clips can be upscaled up to 4K/8K @ 120/240/480 FPS via WebCodecs or Python FFmpeg Companion.
           </div>
         </div>
 
         <div class="glass-card">
           <div class="card-head-row">
-            <h2>Processing Modes (1–4) &amp; Local FFmpeg</h2>
+            <h2>4K/8K Upscaler &amp; 120–480 FPS Engine</h2>
             <span class="score-pill" id="ffmpegStatusPill">Probing...</span>
           </div>
           <label class="field-label" for="processingModeSelect">Active Processing Mode</label>
@@ -164,52 +172,57 @@
             <option value="original_preservation">Mode 1: Original Preservation (Zero Transcode)</option>
             <option value="high_quality_sdr">Mode 2: High Quality SDR (BT.709 H.264 16M)</option>
             <option value="hdr10">Mode 3: Genuine HDR10 (10-bit HEVC BT.2020 PQ)</option>
-            <option value="custom">Mode 4: Custom Local FFmpeg (incl. 120 FPS)</option>
+            <option value="custom">Mode 4: Custom 4K/8K &amp; 120 / 240 / 480 FPS</option>
           </select>
           <p class="hint" id="modeDescriptionNote">Mode 1 preserves 100% original bytes, HDR tags, rotation, and FPS.</p>
 
           <div class="custom-grid hidden" id="customFfmpegControls">
             <div class="kv-item">
-              <span>Resolution</span>
+              <span>Resolution Upscale</span>
               <select id="customResolution" class="glass-input compact-select">
                 <option value="source">Keep Source</option>
-                <option value="1080x1920">1080x1920 (9:16)</option>
-                <option value="1920x1080">1920x1080 (16:9)</option>
-                <option value="2160x3840">2160x3840 (4K)</option>
+                <option value="1080x1920">1080×1920 (FHD 9:16)</option>
+                <option value="1920x1080">1920×1080 (FHD 16:9)</option>
+                <option value="2160x3840">2160×3840 (4K 9:16)</option>
+                <option value="3840x2160">3840×2160 (4K 16:9)</option>
+                <option value="4320x7680">4320×7680 (8K 9:16)</option>
+                <option value="7680x4320">7680×4320 (8K 16:9)</option>
               </select>
             </div>
             <div class="kv-item">
-              <span>Target FPS (Filter)</span>
+              <span>Target FPS (Genuine CFR)</span>
               <select id="customFps" class="glass-input compact-select">
                 <option value="24">24 FPS</option>
                 <option value="30">30 FPS</option>
                 <option value="60" selected>60 FPS</option>
-                <option value="120">120 FPS (minterpolate)</option>
+                <option value="120">120 FPS (Interpolated)</option>
+                <option value="240">240 FPS (Interpolated)</option>
+                <option value="480">480 FPS (Interpolated)</option>
               </select>
             </div>
             <div class="kv-item">
-              <span>Target Bitrate</span>
+              <span>Target Bitrate Preset</span>
               <select id="customBitrateMbps" class="glass-input compact-select">
-                <option value="8">8 Mbps</option>
-                <option value="16">16 Mbps</option>
-                <option value="18" selected>18 Mbps</option>
-                <option value="30">30 Mbps (High)</option>
+                <option value="8">8 Mbps (1.0 MB/s)</option>
+                <option value="18" selected>18 Mbps (2.25 MB/s)</option>
+                <option value="35">35 Mbps (4.38 MB/s)</option>
+                <option value="60">60 Mbps (7.50 MB/s)</option>
+                <option value="100">100 Mbps (12.5 MB/s)</option>
+                <option value="160">160 Mbps (20.0 MB/s)</option>
+                <option value="240">240 Mbps (30.0 MB/s)</option>
               </select>
+            </div>
+            <div class="kv-item">
+              <span>Exact Bitrate (Mbps)</span>
+              <input type="number" id="customBitrateExact" class="glass-input compact-select" min="1" max="300" value="18" />
             </div>
             <div class="kv-item">
               <span>Video Codec</span>
               <select id="customCodec" class="glass-input compact-select">
-                <option value="h264">H.264 (libx264)</option>
+                <option value="h264">H.264 (libx264 / avc1)</option>
                 <option value="hevc">H.265 / HEVC</option>
+                <option value="vp9">VP9</option>
                 <option value="av1">AV1</option>
-              </select>
-            </div>
-            <div class="kv-item">
-              <span>Audio Bitrate</span>
-              <select id="customAudioKbps" class="glass-input compact-select">
-                <option value="128">128 kbps</option>
-                <option value="192" selected>192 kbps</option>
-                <option value="320">320 kbps</option>
               </select>
             </div>
             <div class="kv-item">
@@ -223,11 +236,38 @@
           </div>
 
           <pre class="atom-pre" id="ffmpegCliPreview"># Mode 1: Original Preservation active.</pre>
-          <div class="action-row">
-            <button type="button" class="btn-secondary" id="btnValidateProcessing">Prepare / Validate Mode</button>
-            <button type="button" class="btn-secondary hidden" id="btnFallbackMode1">Fallback to Mode 1</button>
+
+          <div class="progress-wrap hidden" id="webcodecsProgressWrap">
+            <div class="progress-bar"><div class="progress-fill" id="webcodecsProgressFill"></div></div>
+            <div class="progress-stats">
+              <span id="webcodecsProgressText">0%</span>
+              <span id="webcodecsTargetText">Ready</span>
+            </div>
           </div>
-          <p class="status-log" id="processingStatusLog">Local FFmpeg probe checks vendor/ffmpeg/ only (zero remote CDN scripts).</p>
+
+          <div class="action-row">
+            <button type="button" class="btn-primary" id="btnRunWebCodecs">Browser WebCodecs Encode</button>
+            <button type="button" class="btn-secondary" id="btnValidateProcessing">Validate &amp; CLI</button>
+            <button type="button" class="btn-secondary hidden" id="btnDownloadTranscoded">Save Output MP4</button>
+            <button type="button" class="btn-secondary hidden" id="btnFallbackMode1">Fallback Mode 1</button>
+          </div>
+          <p class="status-log" id="processingStatusLog">WebCodecs uses local MediaCodec + WebGL2 + Mp4Muxer (no external CDN). Unsupported codecs/8K-480fps can use Python FFmpeg Companion below.</p>
+          <p class="status-log" id="webcodecsAuditResult"></p>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-head-row">
+            <h2>Python + FFmpeg Native Companion</h2>
+            <span class="score-pill warn" id="pythonBridgePill">Checking...</span>
+          </div>
+          <p class="hint">Run <code>tmx_ffmpeg_bridge.py serve</code> in Termux/Desktop Python for unrestricted 8K 480 FPS, MKV/AVI/FLV/TS decoding, and FFprobe byte-rate audit.</p>
+          <pre class="atom-pre" id="pythonCliSnippet">python3 tmx_ffmpeg_bridge.py transcode "input.mkv" --res 2160x3840 --fps 240 --bitrate 80 --codec hevc</pre>
+          <div class="action-row">
+            <button type="button" class="btn-secondary" id="btnProbePython">Check Localhost :8765</button>
+            <button type="button" class="btn-primary" id="btnRunPythonEncode">Run via Python FFmpeg</button>
+            <button type="button" class="btn-secondary" id="btnDownloadPythonScript">Get Python Bridge (.py)</button>
+          </div>
+          <p class="status-log" id="pythonBridgeStatus">Optional companion on 127.0.0.1:8765.</p>
         </div>
 
         <div class="glass-card">
@@ -308,10 +348,33 @@
             <div class="kv-item"><span>Manifest / SW Mode</span><strong id="diagBgMode">—</strong></div>
             <div class="kv-item"><span>DataTransfer Attach</span><strong id="diagDataTransfer">—</strong></div>
             <div class="kv-item"><span>File.slice / SHA-256</span><strong id="diagSliceCrypto">—</strong></div>
-            <div class="kv-item"><span>WASM / SharedArrayBuf</span><strong id="diagWasmSab">—</strong></div>
+            <div class="kv-item"><span>WebCodecs / WASM</span><strong id="diagWasmSab">—</strong></div>
             <div class="kv-item"><span>Origin Free Quota</span><strong id="diagStorageQuota">—</strong></div>
           </div>
           <ul class="diag-list compact-list" id="compatLimitationsList"></ul>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-head-row">
+            <h2>Hardware WebCodecs 4K / 8K Matrix</h2>
+            <button type="button" class="btn-mini" id="btnProbeWebCodecsMatrix">Probe Hardware</button>
+          </div>
+          <div class="table-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th>Target</th>
+                  <th>H.264</th>
+                  <th>HEVC</th>
+                  <th>VP9</th>
+                  <th>Engine</th>
+                </tr>
+              </thead>
+              <tbody id="webcodecsMatrixBody">
+                <tr><td colspan="5" class="muted">Tap Probe Hardware to test actual MediaCodec limits on this device.</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <div class="glass-card">
@@ -322,7 +385,7 @@
         </div>
 
         <div class="glass-card">
-          <h2>Preservation, Privacy &amp; UI Settings</h2>
+          <h2>Preservation, Bypass &amp; UI Settings</h2>
           <label class="toggle-row">
             <span>Automatic quality inspection</span>
             <input type="checkbox" id="setAutoInspect" checked />
@@ -330,6 +393,18 @@
           <label class="toggle-row">
             <span>Preserve original upload bytes (immutable lock)</span>
             <input type="checkbox" id="setPreserveBytes" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Bypass TikTok &lt;input accept&gt; format restriction</span>
+            <input type="checkbox" id="setAutoBypassAccept" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Strict bitrate lock (-minrate / -maxrate CBR)</span>
+            <input type="checkbox" id="setStrictBitrateLock" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Inject TMX Studio Topbar Shell on /tiktokstudio/upload</span>
+            <input type="checkbox" id="setTmxStudioShell" checked />
           </label>
           <label class="toggle-row">
             <span>Disable unnecessary local recompression</span>
@@ -347,12 +422,17 @@
             <span>Show TikTok Studio (/tiktokstudio/upload) Liquid Glass HUD</span>
             <input type="checkbox" id="setShowPageHud" checked />
           </label>
+          <label class="toggle-row">
+            <span>Mobile Lite UI (disable heavy blur for max FPS on Lemur)</span>
+            <input type="checkbox" id="setMobileLiteMode" />
+          </label>
           <div class="theme-row">
             <span>Liquid Glass Theme</span>
             <select id="setThemeAccent" class="glass-input">
               <option value="obsidian-violet">Obsidian Violet</option>
               <option value="midnight-plum">Midnight Plum</option>
               <option value="neon-amethyst">Neon Amethyst</option>
+              <option value="cyan-telemetry">Cyan Telemetry</option>
             </select>
           </div>
           <div class="action-row">

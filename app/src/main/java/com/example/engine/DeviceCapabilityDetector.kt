@@ -216,10 +216,11 @@ class DeviceCapabilityDetector(private val context: Context) {
                                 pl.profile == MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10))
                 }
 
-                val supportsDv = mime == "video/dolby-vision" || caps.profileLevels.any {
-                    it.profile == MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt ||
-                        it.profile == MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheDtr
-                }
+                val supportsDv = mime == "video/dolby-vision" ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && caps.profileLevels.any {
+                        it.profile == MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt ||
+                            it.profile == MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheDtr
+                    })
 
                 val maxFps = runCatching {
                     vCaps?.getSupportedFrameRatesFor(1920, 1080)?.upper?.toInt()

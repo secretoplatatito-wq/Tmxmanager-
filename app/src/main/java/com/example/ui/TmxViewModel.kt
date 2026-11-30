@@ -67,16 +67,17 @@ import java.io.File
 
 class TmxViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val context = application.applicationContext
-    private val settingsRepo = SettingsRepository(context)
-    private val capabilityDetector = DeviceCapabilityDetector(context)
-    private val mediaInspector = MediaInspector(context)
-    private val transcodeEngine = LocalTranscodeEngine(context, capabilityDetector)
-    private val extensionPackager = ExtensionPackager(context)
-    private val terminalEngine = TmxTerminalEngine(context, capabilityDetector)
+    private val appContext get() = getApplication<Application>().applicationContext
+
+    private val settingsRepo = SettingsRepository(application.applicationContext)
+    private val capabilityDetector = DeviceCapabilityDetector(application.applicationContext)
+    private val mediaInspector = MediaInspector(application.applicationContext)
+    private val transcodeEngine = LocalTranscodeEngine(application.applicationContext, capabilityDetector)
+    private val extensionPackager = ExtensionPackager(application.applicationContext)
+    private val terminalEngine = TmxTerminalEngine(application.applicationContext, capabilityDetector)
     private val diagnosticsRunner = DiagnosticsRunner(capabilityDetector, transcodeEngine, extensionPackager)
-    private val imageLabEngine = ImageLabEngine(context)
-    private val uploadEngine = UploadManagerEngine(context)
+    private val imageLabEngine = ImageLabEngine(application.applicationContext)
+    private val uploadEngine = UploadManagerEngine(application.applicationContext)
     private val advisorRepo: AiAdvisorRepository = OfflineLocalAdvisorRepository()
 
     val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow.stateIn(
@@ -488,8 +489,8 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshWorkspaceFiles() {
         viewModelScope.launch(Dispatchers.IO) {
-            val outDir = File(context.filesDir, "tmx_outputs")
-            val cacheDir = File(context.cacheDir, "tmx_exports")
+            val outDir = File(appContext.filesDir, "tmx_outputs")
+            val cacheDir = File(appContext.cacheDir, "tmx_exports")
             val entries = mutableListOf<WorkspaceFileEntry>()
             outDir.listFiles()?.forEach { f ->
                 entries += WorkspaceFileEntry(f.name, f.absolutePath, f.length(), f.lastModified(), false)
@@ -510,7 +511,7 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearTempExports() {
         viewModelScope.launch(Dispatchers.IO) {
-            File(context.cacheDir, "tmx_exports").listFiles()?.forEach { it.delete() }
+            File(appContext.cacheDir, "tmx_exports").listFiles()?.forEach { it.delete() }
             refreshWorkspaceFiles()
             _extensionStatusMessage.value = "Cleared temporary export cache safely; original media untouched."
         }
@@ -537,7 +538,7 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val srcFile = File(completed.report.outputFilePath)
-                context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
                     srcFile.inputStream().use { input -> input.copyTo(out) }
                 } ?: error("Unable to open destination file stream.")
             }.onSuccess {
@@ -552,7 +553,7 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val src = File(filePath)
-                context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+                appContext.contentResolver.openOutputStream(destinationUri)?.use { out ->
                     src.inputStream().use { it.copyTo(out) }
                 } ?: error("Unable to open destination URI.")
             }.onSuccess {

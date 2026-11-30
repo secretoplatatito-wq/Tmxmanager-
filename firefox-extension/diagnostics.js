@@ -1,6 +1,8 @@
 import { formatBytes } from './bridge-engine.js';
 import { buildRedactedDiagnosticReport, probeRuntimeCapabilities } from './diagnostics-engine.js';
 import { probeFfmpegAvailability } from './ffmpeg-bridge.js';
+import { probePythonCompanion } from './python-bridge.js';
+import { probeWebCodecsCapabilityMatrix } from './webcodecs-engine.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
@@ -29,7 +31,16 @@ async function runFullDiagnostics() {
     probeRuntimeCapabilities({ api }),
     sendBg({ type: 'TMX_GET_SESSION' })
   ]);
-  const ffmpeg = await probeFfmpegAvailability({ capabilities: caps });
+  if (bgState?.settings) {
+    document.body.setAttribute('data-theme', bgState.settings.themeAccent || 'obsidian-violet');
+    document.body.classList.toggle('lite-mode', Boolean(bgState.settings.mobileLiteMode));
+  }
+  const [ffmpeg, pyStatus, wcReport] = await Promise.all([
+    probeFfmpegAvailability({ capabilities: caps }),
+    probePythonCompanion().catch(() => ({ available: false, reason: 'Offline' })),
+    probeWebCodecsCapabilityMatrix().catch(() => ({ available: false, matrix: [], maxSupportedTier: 'Unavailable' }))
+  ]);
+  const wcMatrix = Array.isArray(wcReport?.matrix) ? wcReport.matrix : [];
 
   const env = caps.environment;
   $('envBrowser').textContent = env.browserName;
@@ -53,7 +64,10 @@ async function runFullDiagnostics() {
     ['SharedArrayBuffer (COI)', caps.apis.sharedArrayBuffer, 'Multi-threaded FFmpeg pthreads (usually off in popup)'],
     ['window.showOpenFilePicker', caps.apis.showOpenFilePicker, 'Optional File System Access picker hook'],
     ['chrome.offscreen', caps.apis.offscreen, 'Desktop Chromium worker helper (usually absent on Lemur Android)'],
-    ['OPFS (storage.getDirectory)', caps.apis.opfs, 'Origin Private File System local temp workspace']
+    ['OPFS (storage.getDirectory)', caps.apis.opfs, 'Origin Private File System local temp workspace'],
+    ['WebCodecs (VideoEncoder/Decoder)', Boolean(wcReport?.available), `Max verified tier: ${wcReport?.maxSupportedTier || 'Unavailable'}`],
+    ['WebGL2 GPU Upscaler', (() => { try { return Boolean(document.createElement('canvas').getContext('webgl2')); } catch { return false; } })(), 'Shader Lanczos/Unsharp 4K/8K spatial & frame blending'],
+    ['Python + FFmpeg Bridge (:8765)', pyStatus.available, pyStatus.reason]
   ];
 
   const tbody = $('apiMatrixBody');
@@ -85,6 +99,49 @@ async function runFullDiagnostics() {
       li.className = 'diag-warning';
       li.textContent = lim;
       limList.appendChild(li);
+    }
+  }
+
+  const pySummary = $('pythonDiagSummary');
+  if (pySummary) {
+    pySummary.textContent = pyStatus.available
+      ? `Python Companion ONLINE (${pyStatus.cpuCount || '?'} threads) • Max WebCodecs tier: ${wcReport?.maxSupportedTier || 'None'}`
+      : `${pyStatus.reason} • Max WebCodecs tier: ${wcReport?.maxSupportedTier || 'None'}`;
+  }
+  const wcBody = $('webCodecsDiagBody');
+  if (wcBody) {
+    wcBody.innerHTML = '';
+    if (!wcMatrix.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 4;
+      td.textContent = 'WebCodecs VideoEncoder unavailable in this runtime.';
+      tr.appendChild(td);
+      wcBody.appendChild(tr);
+    } else {
+      for (const row of wcMatrix) {
+        const supportedCodecs = [
+          row.h264 ? 'H.264' : null,
+          row.hevc ? 'HEVC' : null,
+          row.vp9 ? 'VP9' : null
+        ].filter(Boolean);
+        const supported = supportedCodecs.length > 0;
+        const tr = document.createElement('tr');
+        const c1 = document.createElement('td');
+        c1.textContent = row.label;
+        const c2 = document.createElement('td');
+        c2.textContent = supported ? supportedCodecs.join(' / ') : 'H.264 / HEVC / VP9';
+        const c3 = document.createElement('td');
+        c3.textContent = `${row.bitrateMbps} Mbps`;
+        const c4 = document.createElement('td');
+        c4.textContent = supported
+          ? `READY (${row.accel})`
+          : 'PYTHON / FFMPEG REQUIRED';
+        c4.style.color = supported ? 'var(--ok)' : 'var(--warn)';
+        c4.style.fontWeight = '700';
+        tr.append(c1, c2, c3, c4);
+        wcBody.appendChild(tr);
+      }
     }
   }
 
@@ -129,7 +186,12 @@ async function runFullDiagnostics() {
     metadata: bgState?.session?.lastInspection || null,
     integrity: bgState?.session?.lastIntegrity || null,
     readiness: bgState?.session?.readiness || null,
-    pageDiagnostics: bgState?.session?.pageDiagnostics || null
+    pageDiagnostics: {
+      ...(bgState?.session?.pageDiagnostics || {}),
+      pythonCompanion: pyStatus,
+      webCodecsSupportedCount: wcMatrix.filter((r) => r.h264 || r.hevc || r.vp9).length,
+      transferredMeta: bgState?.session?.transferredMeta || null
+    }
   });
 
   $('diagRawJson').textContent = JSON.stringify(latestReport, null, 2);

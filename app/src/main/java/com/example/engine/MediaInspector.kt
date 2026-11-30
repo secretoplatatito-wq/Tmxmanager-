@@ -93,7 +93,7 @@ class MediaInspector(private val context: Context) {
                 durationMs = durationMs ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 bitrateBps = bitrateBps ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()
                 rotationDeg = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
-                if (fps == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (fps == null) {
                     fps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toFloatOrNull()
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -143,7 +143,7 @@ class MediaInspector(private val context: Context) {
                             isHdr = true
                             if (hdrFormat == null) hdrFormat = "HDR10 Static Metadata"
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && fmt.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                        if (fmt.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
                             val t = fmt.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
                             colorTransferLabel = colorTransferLabel ?: describeColorTransfer(t)
                             if (t == MediaFormat.COLOR_TRANSFER_ST2084 || t == MediaFormat.COLOR_TRANSFER_HLG) {

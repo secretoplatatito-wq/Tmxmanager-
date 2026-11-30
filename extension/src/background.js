@@ -34,6 +34,7 @@ const DEFAULT_SESSION = Object.freeze({
   lastIntegrity: null,
   readiness: null,
   transferredFileInfo: null,
+  transferredMeta: null,
   uploadStatus: 'idle',
   pageUploadProgress: null,
   pageDiagnostics: null,
@@ -384,7 +385,8 @@ async function handleMessage(message, sender) {
     case 'TMX_UPLOAD_STATE_OBSERVED': {
       const session = await updateSession({
         uploadStatus: message.uploadStatus || 'observing',
-        pageUploadProgress: message.progress || null
+        pageUploadProgress: message.progress ?? undefined,
+        transferredMeta: message.transferredMeta ?? undefined
       });
       if (message.logMessage) {
         await appendActivity({

@@ -78,6 +78,26 @@ export const ERROR_CATALOG = Object.freeze({
     recoverable: false,
     cause: 'TikTok upload session or webpage rejected the file (HTTP 400/401/403/410 or page error notice).',
     solution: 'Obtain a fresh upload session or inspect codec, duration, and 4 GB limits in Inspector.'
+  },
+  WEBCODECS_UNSUPPORTED_PROFILE: {
+    recoverable: true,
+    cause: 'Device browser WebCodecs VideoEncoder rejected this resolution/FPS/bitrate level (e.g. 8K or 480 FPS exceeds phone hardware MediaCodec limits).',
+    solution: 'Pick a supported WebCodecs tier in the Hardware Matrix or run the Local Python FFmpeg Companion for unrestricted 8K/480 FPS encoding.'
+  },
+  POST_ENCODE_SPEC_MISMATCH: {
+    recoverable: true,
+    cause: 'Binary header verification detected that output resolution, FPS, or byte rate deviated from the requested target.',
+    solution: 'Enable Strict Bitrate Lock, switch codec to HEVC/H.264 Level 6.2, or re-run via Python FFmpeg Companion.'
+  },
+  UNSUPPORTED_CONTAINER_REQUIRES_REMUX: {
+    recoverable: true,
+    cause: 'Source container (e.g., MKV/AVI/FLV/TS) is blocked by TikTok Studio input filters.',
+    solution: 'Use Universal Bypass & Convert (WebCodecs or Python FFmpeg Companion) to wrap/transcode into +faststart MP4 before DataTransfer attachment.'
+  },
+  PYTHON_BRIDGE_OFFLINE: {
+    recoverable: true,
+    cause: 'Local Python FFmpeg Companion server (http://127.0.0.1:8765) is not running.',
+    solution: 'Download tmx_ffmpeg_bridge.py from Process/Diagnostics and run "python3 tmx_ffmpeg_bridge.py serve".'
   }
 });
 

@@ -630,7 +630,7 @@ class LocalTranscodeEngine(
                     audioInfo.offset = 0
                     audioInfo.size = size
                     audioInfo.presentationTimeUs = extractor.sampleTime
-                    audioInfo.flags = extractor.sampleFlags
+                    audioInfo.flags = mapExtractorFlagsToBufferFlags(extractor.sampleFlags)
                     muxer.writeSampleData(encAudioTrack, audioBuf, audioInfo)
                     extractor.advance()
                 }
@@ -710,7 +710,7 @@ class LocalTranscodeEngine(
                     info.offset = 0
                     info.size = size
                     info.presentationTimeUs = extractor.sampleTime
-                    info.flags = extractor.sampleFlags
+                    info.flags = mapExtractorFlagsToBufferFlags(extractor.sampleFlags)
                     muxer.writeSampleData(dstTrack, buffer, info)
                     bytesWritten += size
                     samples++
@@ -890,35 +890,33 @@ class LocalTranscodeEngine(
             setInteger(MediaFormat.KEY_FRAME_RATE, attempt.fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                when (attempt.hdrMode) {
-                    HdrMode.HDR10, HdrMode.DOLBY_VISION_COMPAT -> {
-                        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
-                        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_ST2084)
-                        setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-                        if (attempt.forceHdr10Profile && attempt.mimeType == MediaFormat.MIMETYPE_VIDEO_HEVC) {
-                            val caps = runCatching {
-                                MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
-                                    .firstOrNull { it.name == attempt.encoderInfo.name }
-                                    ?.getCapabilitiesForType(attempt.mimeType)
-                            }.getOrNull()
-                            val hasHdr10Profile = caps?.profileLevels?.any {
-                                it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10
-                            } == true
-                            if (hasHdr10Profile) {
-                                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10)
-                            }
+            when (attempt.hdrMode) {
+                HdrMode.HDR10, HdrMode.DOLBY_VISION_COMPAT -> {
+                    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
+                    setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_ST2084)
+                    setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+                    if (attempt.forceHdr10Profile && attempt.mimeType == MediaFormat.MIMETYPE_VIDEO_HEVC) {
+                        val caps = runCatching {
+                            MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+                                .firstOrNull { it.name == attempt.encoderInfo.name }
+                                ?.getCapabilitiesForType(attempt.mimeType)
+                        }.getOrNull()
+                        val hasHdr10Profile = caps?.profileLevels?.any {
+                            it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10
+                        } == true
+                        if (hasHdr10Profile) {
+                            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10)
                         }
                     }
-                    HdrMode.HLG -> {
-                        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
-                        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG)
-                        setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-                    }
-                    HdrMode.SDR -> {
-                        setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-                        setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-                    }
+                }
+                HdrMode.HLG -> {
+                    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
+                    setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG)
+                    setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+                }
+                HdrMode.SDR -> {
+                    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                    setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
                 }
             }
         }
@@ -1066,5 +1064,18 @@ class LocalTranscodeEngine(
         }.getOrElse { err ->
             false to "Codec probe error (${avcOrHevc.name}): ${err.localizedMessage}"
         }
+    }
+
+    private fun mapExtractorFlagsToBufferFlags(sampleFlags: Int): Int {
+        var flags = 0
+        if ((sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0
+        ) {
+            flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+        }
+        return flags
     }
 }

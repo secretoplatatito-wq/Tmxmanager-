@@ -28,15 +28,16 @@ export const PROCESSING_MODE_LABELS = Object.freeze({
     summary: '10-bit HEVC Main10 BT.2020 + ST 2084 PQ with mastering metadata. Requires HDR/10-bit source.'
   },
   [PROCESSING_MODES.CUSTOM]: {
-    title: 'Mode 4 — Custom Local FFmpeg',
-    summary: 'Configurable resolution, genuine frame-rate filter (incl. 120 FPS), optional 30 Mbps bitrate, codec, and container.'
+    title: 'Mode 4 — Custom 4K/8K & 120–480 FPS Pipeline',
+    summary: '4K/8K Lanczos upscaling, genuine 120/240/480 FPS frame interpolation (CFR), locked bitrate (up to 300 Mbps), and container bypass.'
   }
 });
 
 export const CUSTOM_DEFAULTS = Object.freeze({
-  resolution: 'source', // 'source' | '1080x1920' | '1920x1080' | '2160x3840'
-  fps: 60,              // 24 | 30 | 60 | 120
-  bitrateMbps: 18,      // e.g. 16 | 18 | 30 (optional)
+  resolution: 'source', // 'source' | '1080x1920' | '1920x1080' | '2160x3840' | '3840x2160' | '4320x7680' | '7680x4320'
+  fps: 60,              // 24 | 30 | 60 | 120 | 240 | 480
+  bitrateMbps: 18,      // e.g. 16 | 18 | 30 | 60 | 120 | 240
+  strictBitrate: true,
   codec: 'h264',        // 'h264' | 'hevc' | 'av1'
   audioBitrateKbps: 192,
   container: 'mp4'      // 'mp4' | 'mov' | 'webm'
@@ -230,10 +231,10 @@ export function buildModeDifferenceNotes(mode, sourceMeta, customOptions = CUSTO
     notes.push('10-bit HEVC Main10 BT.2020 + ST 2084 PQ encode keeping source HDR static metadata.');
   } else if (mode === PROCESSING_MODES.CUSTOM) {
     const fps = Number(customOptions.fps || 60);
-    if (fps === 120 && sourceMeta?.fps && sourceMeta.fps < 100) {
-      notes.push(`Genuine frame-rate processing filter applied (minterpolate/fps=${fps} from ${sourceMeta.fps} FPS source, not metadata spoofing).`);
+    if (fps >= 120 && (!sourceMeta?.fps || sourceMeta.fps < fps - 5)) {
+      notes.push(`Genuine high-FPS temporal interpolation filter applied (minterpolate=fps=${fps} CFR from ${sourceMeta?.fps || '?'} FPS source, not metadata spoofing).`);
     } else {
-      notes.push(`Target frame rate ${fps} FPS at ${customOptions.bitrateMbps} Mbps (${customOptions.codec.toUpperCase()}).`);
+      notes.push(`Target ${customOptions.resolution || 'source'} @ ${fps} FPS, locked ${customOptions.bitrateMbps} Mbps (${customOptions.codec.toUpperCase()}).`);
     }
   }
   return notes;
@@ -287,29 +288,47 @@ export function buildFfmpegArguments(mode, sourceMeta, customOptions = CUSTOM_DE
     ];
   }
 
-  // Mode 4: Custom
+  // Mode 4: Custom (supports 4K/8K Lanczos upscaling, 120/240/480 FPS CFR, locked bitrate up to 300 Mbps)
   const opts = { ...CUSTOM_DEFAULTS, ...customOptions };
   const filters = [];
   if (opts.resolution && opts.resolution !== 'source') {
     const [w, h] = opts.resolution.split('x').map(Number);
-    if (w > 0 && h > 0) filters.push(`scale=${w}:${h}:flags=lanczos`);
+    if (w > 0 && h > 0) {
+      filters.push(`scale=${w}:${h}:flags=lanczos+accurate_rnd+full_chroma_inp`);
+      if (w >= 2160 || h >= 2160) {
+        filters.push('unsharp=5:5:0.45:5:5:0.0');
+      }
+    }
   }
-  const targetFps = Math.max(1, Math.min(120, Number(opts.fps || 60)));
-  if (targetFps === 120 && sourceMeta?.fps && sourceMeta.fps < 100) {
-    filters.push('minterpolate=fps=120:mi_mode=mci:mc_mode=aobmc:vsbmc=1');
+  const targetFps = Math.max(1, Math.min(480, Number(opts.fps || 60)));
+  if (targetFps >= 120 && (!sourceMeta?.fps || sourceMeta.fps < targetFps - 5)) {
+    filters.push(`minterpolate=fps=${targetFps}:mi_mode=mci:mc_mode=aobmc:vsbmc=1`);
   } else {
     filters.push(`fps=${targetFps}`);
   }
 
   const vCodec = opts.codec === 'hevc' ? 'libx265' : opts.codec === 'av1' ? 'libaom-av1' : 'libx264';
-  const bitrateMbps = Math.max(1, Math.min(100, Number(opts.bitrateMbps || 18)));
+  const bitrateMbps = Math.max(1, Math.min(300, Number(opts.bitrateMbps || 18)));
   const ext = ['mp4', 'mov', 'webm'].includes(opts.container) ? opts.container : 'mp4';
 
   const args = ['-i', inputName];
   if (filters.length) args.push('-vf', filters.join(','));
+  args.push('-r', String(targetFps), '-fps_mode', 'cfr', '-c:v', vCodec);
+
+  if (vCodec === 'libx264') {
+    args.push('-profile:v', 'high', '-level:v', '6.2', '-pix_fmt', 'yuv420p');
+  } else if (vCodec === 'libx265') {
+    args.push('-profile:v', 'main', '-level:v', '6.2', '-pix_fmt', 'yuv420p');
+  }
+
+  args.push('-b:v', `${bitrateMbps}M`);
+  if (opts.strictBitrate !== false) {
+    const minM = Math.max(1, Math.round(bitrateMbps * 0.9));
+    const maxM = Math.max(minM, Math.round(bitrateMbps * 1.1));
+    args.push('-minrate', `${minM}M`, '-maxrate', `${maxM}M`, '-bufsize', `${bitrateMbps * 2}M`);
+  }
+
   args.push(
-    '-c:v', vCodec,
-    '-b:v', `${bitrateMbps}M`,
     '-c:a', opts.container === 'webm' ? 'libopus' : 'aac',
     '-b:a', `${Number(opts.audioBitrateKbps || 192)}k`
   );

@@ -1,0 +1,107 @@
+/* =========================================================================
+   TMX DESIGN SYSTEM — LAYERED CSS TOKENS (3-LAYER ARCHITECTURE)
+   Layer 1: Primitives -> Layer 2: Semantic -> Layer 3: Component
+   ========================================================================= */
+
+:root {
+  /* --- LAYER 1: PRIMITIVE TOKENS --- */
+  --p-void-950: #05030a;
+  --p-void-900: #0a0613;
+  --p-void-850: #100a1d;
+  --p-void-800: #170f29;
+  --p-ink-100: #f4f1fb;
+  --p-ink-300: #b7afc9;
+  --p-ink-500: #7a7191;
+  --p-purple-400: #c084fc;
+  --p-purple-500: #a855f7;
+  --p-purple-700: #6d28d9;
+  --p-crimson-500: #ff2a4b;
+  --p-cyan-400: rgb(80, 220, 255);
+  --p-emerald-400: #34d399;
+  --p-amber-400: #fbbf24;
+
+  --p-font-display: 'Syne', system-ui, -apple-system, sans-serif;
+  --p-font-sans: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --p-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --p-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --p-space-1: 4px;
+  --p-space-2: 8px;
+  --p-space-3: 12px;
+  --p-space-4: 16px;
+  --p-space-5: 24px;
+  --p-space-6: 32px;
+  --p-space-7: 48px;
+  --p-space-8: 88px;
+
+  /* --- LAYER 2: SEMANTIC TOKENS (Default: Obsidian Royal) --- */
+  --bg-canvas: var(--p-void-950);
+  --bg-surface: rgba(13, 8, 24, 0.88);
+  --bg-surface-elevated: rgba(20, 12, 36, 0.94);
+  --bg-surface-subtle: rgba(255, 255, 255, 0.025);
+  --bg-code: rgba(4, 2, 10, 0.92);
+  --border-hairline: rgba(255, 255, 255, 0.088);
+  --border-accent: rgba(192, 132, 252, 0.38);
+  --ink-primary: var(--p-ink-100);
+  --ink-secondary: var(--p-ink-300);
+  --ink-muted: var(--p-ink-500);
+  --accent-primary: var(--p-purple-500);
+  --accent-deep: var(--p-purple-700);
+  --accent-soft: rgba(168, 85, 247, 0.16);
+  --accent-glow: rgba(168, 85, 247, 0.36);
+  --accent-secondary: var(--p-cyan-400);
+  --status-good: var(--p-emerald-400);
+  --status-warn: var(--p-amber-400);
+  --status-error: var(--p-crimson-500);
+
+  /* --- LAYER 3: COMPONENT TOKENS --- */
+  --container-max: 1180px;
+  --radius-card: 18px;
+  --radius-ctrl: 11px;
+  --radius-pill: 999px;
+  --header-bg: rgba(8, 5, 16, 0.92);
+  --btn-primary-bg: linear-gradient(135deg, #9333ea 0%, #6d28d9 100%);
+  --btn-primary-border: rgba(216, 180, 254, 0.45);
+  --mx: 50vw;
+  --my: 50vh;
+}
+
+/* Theme Preset 2: Crimson Studio */
+body[data-theme="crimson"] {
+  --bg-surface: rgba(18, 7, 15, 0.88);
+  --bg-surface-elevated: rgba(28, 10, 22, 0.94);
+  --border-accent: rgba(255, 42, 75, 0.44);
+  --accent-primary: #ff2a4b;
+  --accent-deep: #be123c;
+  --accent-soft: rgba(255, 42, 75, 0.16);
+  --accent-glow: rgba(255, 42, 75, 0.32);
+  --btn-primary-bg: linear-gradient(135deg, #e11d48 0%, #9f1239 100%);
+  --btn-primary-border: rgba(253, 164, 175, 0.45);
+}
+
+/* Theme Preset 3: Cyan Lab */
+body[data-theme="cyan"] {
+  --bg-surface: rgba(7, 13, 22, 0.88);
+  --bg-surface-elevated: rgba(11, 21, 34, 0.94);
+  --border-accent: rgba(80, 220, 255, 0.42);
+  --accent-primary: rgb(80, 220, 255);
+  --accent-deep: #0284c7;
+  --accent-soft: rgba(80, 220, 255, 0.14);
+  --accent-glow: rgba(80, 220, 255, 0.28);
+  --btn-primary-bg: linear-gradient(135deg, #0ea5e9 0%, #0369a1 100%);
+  --btn-primary-border: rgba(125, 211, 252, 0.48);
+}
+
+/* Theme Preset 4: Midnight Ink (Ultra-minimal high-contrast editorial slate) */
+body[data-theme="midnight"] {
+  --bg-canvas: #040507;
+  --bg-surface: rgba(12, 14, 19, 0.92);
+  --bg-surface-elevated: rgba(18, 22, 30, 0.96);
+  --border-accent: rgba(226, 232, 240, 0.35);
+  --accent-primary: #e2e8f0;
+  --accent-deep: #475569;
+  --accent-soft: rgba(226, 232, 240, 0.12);
+  --accent-glow: rgba(148, 163, 184, 0.24);
+  --btn-primary-bg: linear-gradient(135deg, #334155 0%, #0f172a 100%);
+  --btn-primary-border: rgba(226, 232, 240, 0.45);
+}

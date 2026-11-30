@@ -1,5 +1,6 @@
 package com.example.engine
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -8,6 +9,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import androidx.core.graphics.scale
 import com.example.model.ImageConversionResult
 import com.example.model.ImageExportFormat
 import com.example.model.ImageInspectionDetail
@@ -45,27 +47,7 @@ class ImageLabEngine(private val context: Context) {
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
 
         val exifMap = linkedMapOf<String, String>()
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                resolver.openInputStream(uri)?.use { stream ->
-                    val exif = ExifInterface(stream)
-                    val tags = listOf(
-                        ExifInterface.TAG_MAKE to "Camera Make",
-                        ExifInterface.TAG_MODEL to "Camera Model",
-                        ExifInterface.TAG_DATETIME_ORIGINAL to "Captured",
-                        ExifInterface.TAG_ORIENTATION to "Orientation",
-                        ExifInterface.TAG_ISO_SPEED_RATINGS to "ISO",
-                        ExifInterface.TAG_F_NUMBER to "Aperture",
-                        ExifInterface.TAG_COLOR_SPACE to "EXIF ColorSpace"
-                    )
-                    for ((tag, label) in tags) {
-                        exif.getAttribute(tag)?.takeIf { it.isNotBlank() }?.let { v ->
-                            exifMap[label] = v
-                        }
-                    }
-                }
-            }
-        }
+        readExifTags(uri, exifMap)
 
         val colorSpace = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             opts.outColorSpace?.name ?: "sRGB / Unknown"
@@ -100,7 +82,7 @@ class ImageLabEngine(private val context: Context) {
         val finalW = (targetWidth ?: rawBitmap.width).coerceIn(16, 8192)
         val finalH = (targetHeight ?: rawBitmap.height).coerceIn(16, 8192)
         val bitmap = if (finalW != rawBitmap.width || finalH != rawBitmap.height) {
-            Bitmap.createScaledBitmap(rawBitmap, finalW, finalH, true).also {
+            rawBitmap.scale(finalW, finalH, true).also {
                 if (it !== rawBitmap) rawBitmap.recycle()
             }
         } else {
@@ -163,6 +145,29 @@ class ImageLabEngine(private val context: Context) {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream)
             } ?: error("Unable to decode image URI.")
+        }
+    }
+
+    @SuppressLint("ExifInterface")
+    private fun readExifTags(uri: Uri, exifMap: MutableMap<String, String>) {
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                val tags = listOf(
+                    ExifInterface.TAG_MAKE to "Camera Make",
+                    ExifInterface.TAG_MODEL to "Camera Model",
+                    ExifInterface.TAG_DATETIME_ORIGINAL to "Captured",
+                    ExifInterface.TAG_ORIENTATION to "Orientation",
+                    ExifInterface.TAG_ISO_SPEED_RATINGS to "ISO",
+                    ExifInterface.TAG_F_NUMBER to "Aperture",
+                    ExifInterface.TAG_COLOR_SPACE to "EXIF ColorSpace"
+                )
+                for ((tag, label) in tags) {
+                    exif.getAttribute(tag)?.takeIf { it.isNotBlank() }?.let { v ->
+                        exifMap[label] = v
+                    }
+                }
+            }
         }
     }
 }

@@ -25,17 +25,31 @@ import {
   probeFfmpegAvailability,
   validateProcessingRequest
 } from './ffmpeg-bridge.js';
+import {
+  probeWebCodecsCapabilityMatrix,
+  transcodeVideoWithWebCodecs
+} from './webcodecs-engine.js';
+import {
+  buildPythonCliSnippet,
+  probePythonCompanion,
+  transcodeViaPythonCompanion
+} from './python-bridge.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
 
 let currentFile = null;
+let preparedFile = null;
 let currentMeta = null;
+let preparedMeta = null;
+let preparedHash = null;
 let currentIntegrity = null;
+let transferredMeta = null;
 let publishedMeta = null;
 let currentSettings = { ...DEFAULT_SETTINGS };
 let capabilities = null;
 let ffmpegProbe = null;
+let pythonProbe = null;
 let bgState = null;
 let processingHistory = [];
 let activeAbortController = null;
@@ -93,9 +107,10 @@ function sendTabMessage(tabId, message) {
 }
 
 document.addEventListener('pointermove', (e) => {
+  if (currentSettings.mobileLiteMode) return;
   document.documentElement.style.setProperty('--mx', `${e.clientX}px`);
   document.documentElement.style.setProperty('--my', `${e.clientY}px`);
-});
+}, { passive: true });
 
 document.querySelectorAll('.tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -111,12 +126,16 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 });
 
 function getCustomOptions() {
+  const exactBitrate = Number($('customBitrateExact')?.value || 0);
+  const presetBitrate = Number($('customBitrateMbps')?.value || CUSTOM_DEFAULTS.bitrateMbps);
+  const bitrateMbps = exactBitrate >= 1 && exactBitrate <= 300 ? exactBitrate : presetBitrate;
   return {
     resolution: $('customResolution')?.value || CUSTOM_DEFAULTS.resolution,
     fps: Number($('customFps')?.value || CUSTOM_DEFAULTS.fps),
-    bitrateMbps: Number($('customBitrateMbps')?.value || CUSTOM_DEFAULTS.bitrateMbps),
+    bitrateMbps,
+    strictBitrate: $('setStrictBitrateLock')?.checked !== false,
     codec: $('customCodec')?.value || CUSTOM_DEFAULTS.codec,
-    audioBitrateKbps: Number($('customAudioKbps')?.value || CUSTOM_DEFAULTS.audioBitrateKbps),
+    audioBitrateKbps: CUSTOM_DEFAULTS.audioBitrateKbps,
     container: $('customContainer')?.value || CUSTOM_DEFAULTS.container
   };
 }
@@ -130,14 +149,19 @@ function applySettingsToUi(settings) {
   currentSettings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
   $('setAutoInspect').checked = currentSettings.autoInspect !== false;
   $('setPreserveBytes').checked = currentSettings.preserveOriginalBytes !== false;
+  if ($('setAutoBypassAccept')) $('setAutoBypassAccept').checked = currentSettings.autoBypassAccept !== false;
+  if ($('setStrictBitrateLock')) $('setStrictBitrateLock').checked = currentSettings.strictBitrateLock !== false;
+  if ($('setTmxStudioShell')) $('setTmxStudioShell').checked = currentSettings.tmxStudioShellEnabled !== false;
   $('setDisableRecompress').checked = currentSettings.disableUnnecessaryRecompression !== false;
   $('setWarnConversion').checked = currentSettings.warnBeforeConversion !== false;
   $('setDetailedDiag').checked = currentSettings.detailedDiagnostics !== false;
   $('setShowPageHud').checked = currentSettings.showPageGuardHud !== false;
+  if ($('setMobileLiteMode')) $('setMobileLiteMode').checked = Boolean(currentSettings.mobileLiteMode);
   $('uploadChunkSizeMb').value = String(currentSettings.preferredChunkSizeMb || 10);
   $('processingModeSelect').value = currentSettings.processingMode || PROCESSING_MODES.ORIGINAL_PRESERVATION;
   $('setThemeAccent').value = currentSettings.themeAccent || 'obsidian-violet';
   document.body.setAttribute('data-theme', currentSettings.themeAccent || 'obsidian-violet');
+  document.body.classList.toggle('lite-mode', Boolean(currentSettings.mobileLiteMode));
   updateProcessingModeUi();
 }
 
@@ -146,15 +170,20 @@ async function saveSettings() {
     ...currentSettings,
     autoInspect: $('setAutoInspect').checked,
     preserveOriginalBytes: $('setPreserveBytes').checked,
+    autoBypassAccept: $('setAutoBypassAccept')?.checked !== false,
+    strictBitrateLock: $('setStrictBitrateLock')?.checked !== false,
+    tmxStudioShellEnabled: $('setTmxStudioShell')?.checked !== false,
     disableUnnecessaryRecompression: $('setDisableRecompress').checked,
     warnBeforeConversion: $('setWarnConversion').checked,
     detailedDiagnostics: $('setDetailedDiag').checked,
     showPageGuardHud: $('setShowPageHud').checked,
+    mobileLiteMode: Boolean($('setMobileLiteMode')?.checked),
     preferredChunkSizeMb: Number($('uploadChunkSizeMb').value || 10),
     processingMode: $('processingModeSelect').value || PROCESSING_MODES.ORIGINAL_PRESERVATION,
     themeAccent: $('setThemeAccent').value || 'obsidian-violet'
   };
   document.body.setAttribute('data-theme', currentSettings.themeAccent);
+  document.body.classList.toggle('lite-mode', Boolean(currentSettings.mobileLiteMode));
   await sendBg({ type: 'TMX_UPDATE_SETTINGS', settings: currentSettings });
   updateProcessingModeUi();
   renderDiagnostics();
@@ -164,16 +193,25 @@ async function saveSettings() {
 [
   'setAutoInspect',
   'setPreserveBytes',
+  'setAutoBypassAccept',
+  'setStrictBitrateLock',
+  'setTmxStudioShell',
   'setDisableRecompress',
   'setWarnConversion',
   'setDetailedDiag',
   'setShowPageHud',
+  'setMobileLiteMode',
   'setThemeAccent',
   'uploadChunkSizeMb',
   'processingModeSelect'
 ].forEach((id) => $(id)?.addEventListener('change', saveSettings));
 
-['customResolution', 'customFps', 'customBitrateMbps', 'customCodec', 'customAudioKbps', 'customContainer']
+$('customBitrateMbps')?.addEventListener('change', () => {
+  if ($('customBitrateExact')) $('customBitrateExact').value = $('customBitrateMbps').value;
+  updateProcessingModeUi();
+});
+
+['customResolution', 'customFps', 'customBitrateExact', 'customCodec', 'customContainer']
   .forEach((id) => $(id)?.addEventListener('change', updateProcessingModeUi));
 
 function updateProcessingModeUi() {
@@ -183,12 +221,23 @@ function updateProcessingModeUi() {
   $('dashActiveMode').textContent = info.title.split('—')[0].trim();
   $('customFfmpegControls').classList.toggle('hidden', mode !== PROCESSING_MODES.CUSTOM);
 
-  const args = buildFfmpegArguments(mode, currentMeta, getCustomOptions());
+  const opts = getCustomOptions();
+  const args = buildFfmpegArguments(mode, currentMeta, opts);
   $('ffmpegCliPreview').textContent = mode === PROCESSING_MODES.ORIGINAL_PRESERVATION
     ? '# Mode 1: Original Preservation — bit-exact File pass-through (zero transcode).'
     : `ffmpeg ${args.join(' ')}`;
 
-  const showFallback = mode !== PROCESSING_MODES.ORIGINAL_PRESERVATION && !ffmpegProbe?.available;
+  if ($('pythonCliSnippet')) {
+    $('pythonCliSnippet').textContent = buildPythonCliSnippet({
+      fileName: currentMeta?.fileName || 'input.mkv',
+      resolution: opts.resolution === 'source' ? '2160x3840' : opts.resolution,
+      fps: opts.fps,
+      bitrateMbps: opts.bitrateMbps,
+      codec: opts.codec
+    });
+  }
+
+  const showFallback = mode !== PROCESSING_MODES.ORIGINAL_PRESERVATION && !ffmpegProbe?.available && !capabilities?.apis?.webCodecs;
   $('btnFallbackMode1').classList.toggle('hidden', !showFallback);
 }
 
@@ -246,6 +295,10 @@ async function refreshBackgroundSession() {
   applySettingsToUi(bgState.settings);
 
   const s = bgState.session;
+  if (s?.transferredMeta) {
+    transferredMeta = s.transferredMeta;
+  }
+
   if (s?.lastInspection && !currentMeta) {
     currentMeta = s.lastInspection;
     currentIntegrity = s.lastIntegrity || null;
@@ -263,7 +316,6 @@ async function refreshBackgroundSession() {
     }
   }
 
-  // Resume check from interrupted jobs
   const interrupted = (bgState.jobs || []).find((j) => j.status === 'interrupted');
   if (interrupted && interrupted.nextChunkIndex > 0) {
     resumeChunkIndex = interrupted.nextChunkIndex;
@@ -276,6 +328,17 @@ async function refreshBackgroundSession() {
   renderErrorLedger();
 }
 
+async function checkPythonBridgeStatus() {
+  pythonProbe = await probePythonCompanion();
+  const pill = $('pythonBridgePill');
+  const st = $('pythonBridgeStatus');
+  if (pill) {
+    pill.textContent = pythonProbe.available ? 'ONLINE :8765' : 'OFFLINE';
+    pill.className = pythonProbe.available ? 'score-pill' : 'score-pill warn';
+  }
+  if (st) st.textContent = pythonProbe.reason;
+}
+
 async function runCapabilityAndFfmpegProbe() {
   capabilities = await probeRuntimeCapabilities({ api });
   ffmpegProbe = await probeFfmpegAvailability({ capabilities });
@@ -285,7 +348,7 @@ async function runCapabilityAndFfmpegProbe() {
   $('diagBgMode').textContent = `MV${capabilities.environment.manifestVersion || '?'} • ${capabilities.environment.backgroundMode}`;
   $('diagDataTransfer').textContent = capabilities.apis.dataTransferAttach ? 'Supported (R1)' : 'Unavailable';
   $('diagSliceCrypto').textContent = `${capabilities.apis.fileSlice ? 'Slice' : 'No'} / ${capabilities.apis.webCryptoSha256 ? 'SHA-256' : 'Fallback'}`;
-  $('diagWasmSab').textContent = `${capabilities.apis.webAssembly ? 'WASM' : 'No'} / ${capabilities.apis.sharedArrayBuffer ? 'SAB' : 'No COI'}`;
+  $('diagWasmSab').textContent = `${capabilities.apis.webCodecs ? 'WebCodecs' : 'No WC'} / ${capabilities.apis.webAssembly ? 'WASM' : 'No'}`;
   $('diagStorageQuota').textContent = capabilities.storageEstimate?.freeBytes != null
     ? formatBytes(capabilities.storageEstimate.freeBytes)
     : 'Unavailable';
@@ -295,7 +358,7 @@ async function runCapabilityAndFfmpegProbe() {
   if (!capabilities.limitations.length) {
     const li = document.createElement('li');
     li.className = 'diag-ok';
-    li.textContent = 'All core Mode 1 preservation & File.slice() APIs are supported.';
+    li.textContent = 'All core Mode 1 preservation, WebCodecs & File.slice() APIs are supported.';
     limList.appendChild(li);
   } else {
     for (const lim of capabilities.limitations) {
@@ -307,25 +370,45 @@ async function runCapabilityAndFfmpegProbe() {
   }
 
   const ffPill = $('ffmpegStatusPill');
-  ffPill.textContent = ffmpegProbe.available ? 'Local WASM Ready' : 'Not Bundled (Mode 1)';
-  ffPill.className = ffmpegProbe.available ? 'score-pill' : 'score-pill warn';
-  $('processingStatusLog').textContent = `${ffmpegProbe.reason} Safe WASM RAM ceiling: ${formatBytes(ffmpegProbe.safeMaxFileBytes)}.`;
+  if (ffmpegProbe.available) {
+    ffPill.textContent = 'WASM Ready';
+    ffPill.className = 'score-pill';
+  } else if (capabilities.apis.webCodecs) {
+    ffPill.textContent = 'WebCodecs HW';
+    ffPill.className = 'score-pill';
+  } else {
+    ffPill.textContent = 'Mode 1 Only';
+    ffPill.className = 'score-pill warn';
+  }
+  $('processingStatusLog').textContent = capabilities.apis.webCodecs
+    ? 'Hardware WebCodecs + WebGL2 + Mp4Muxer active (supports up to 4K/8K & 120–480 FPS where GPU permits).'
+    : `${ffmpegProbe.reason} Safe WASM RAM ceiling: ${formatBytes(ffmpegProbe.safeMaxFileBytes)}.`;
+
+  checkPythonBridgeStatus().catch(() => {});
   updateProcessingModeUi();
 }
 
 function updateChunkPlanSummary() {
-  if (!currentFile) {
+  const target = preparedFile || currentFile;
+  if (!target) {
     $('uploadPlanSummary').textContent = 'Select a file first';
     return;
   }
-  const plan = planSequentialChunks(currentFile.size, getSelectedChunkBytes());
+  const plan = planSequentialChunks(target.size, getSelectedChunkBytes());
   $('uploadPlanSummary').textContent = `${plan.chunkCount} chunk(s) × ${formatBytes(plan.chunkSizeBytes)}`;
 }
 
 async function handleFileSelected(file) {
   if (!file) return;
   currentFile = file;
+  preparedFile = null;
+  preparedMeta = null;
+  preparedHash = null;
+  transferredMeta = null;
   resumeChunkIndex = 0;
+  $('btnDownloadTranscoded')?.classList.add('hidden');
+  if ($('webcodecsAuditResult')) $('webcodecsAuditResult').textContent = '';
+
   $('uploadFileName').textContent = file.name;
   $('uploadFileMeta').textContent = `${formatBytes(file.size)} • ${file.type || 'video/*'}`;
   $('dashSelectedFile').textContent = `${file.name} (${formatBytes(file.size)})`;
@@ -359,6 +442,7 @@ async function handleFileSelected(file) {
         audioChannels: currentMeta.audioChannels ?? tailMeta.audioChannels,
         videoBitrateBps: currentMeta.videoBitrateBps ?? tailMeta.videoBitrateBps,
         audioBitrateBps: currentMeta.audioBitrateBps ?? tailMeta.audioBitrateBps,
+        estimatedContainerBitrateBps: currentMeta.estimatedContainerBitrateBps ?? tailMeta.estimatedContainerBitrateBps,
         colorPrimaries: currentMeta.colorPrimaries ?? tailMeta.colorPrimaries,
         transferCharacteristics: currentMeta.transferCharacteristics ?? tailMeta.transferCharacteristics,
         matrixCoefficients: currentMeta.matrixCoefficients ?? tailMeta.matrixCoefficients,
@@ -423,16 +507,22 @@ function renderAllViews() {
   renderReadiness();
   renderInspector();
   renderDiagnostics();
-  renderComparison();
+  renderComparison(transferredMeta, currentIntegrity?.sha256 || null);
   renderActivityFeed();
   renderErrorLedger();
 }
 
 function renderReadiness() {
-  const readiness = evaluateTikTokReadiness(currentMeta);
+  const activeMeta = preparedMeta || currentMeta;
+  const readiness = evaluateTikTokReadiness(activeMeta);
   const pill = $('readinessPill');
-  pill.textContent = currentMeta ? `Score: ${readiness.score}/100` : 'Score: —';
-  pill.className = readiness.score >= 85 || !currentMeta ? 'score-pill' : 'score-pill warn';
+  pill.textContent = activeMeta ? `Score: ${readiness.score}/100` : 'Score: —';
+  pill.className = readiness.score >= 85 || !activeMeta ? 'score-pill tabular' : 'score-pill warn tabular';
+
+  const barFill = $('readinessBarFill');
+  if (barFill) {
+    barFill.style.width = activeMeta ? `${Math.max(0, Math.min(100, readiness.score))}%` : '0%';
+  }
 
   const list = $('readinessChecklist');
   list.innerHTML = '';
@@ -445,75 +535,89 @@ function renderReadiness() {
 }
 
 function renderInspector() {
-  if (!currentMeta) return;
-  $('inspFileName').textContent = currentMeta.fileName || 'Unavailable';
-  $('inspSize').textContent = `${formatBytes(currentMeta.fileSizeBytes)} (${currentMeta.fileSizeBytes} B)`;
-  $('inspContainer').textContent = currentMeta.containerFormat || 'Unavailable';
-  $('inspMime').textContent = currentMeta.mimeType || 'Unavailable';
+  const m = preparedMeta || currentMeta;
+  if (!m) return;
+  $('inspFileName').textContent = m.fileName || 'Unavailable';
+  $('inspSize').textContent = `${formatBytes(m.fileSizeBytes)} (${m.fileSizeBytes} B)`;
+  $('inspContainer').textContent = m.containerFormat || 'Unavailable';
+  $('inspMime').textContent = m.mimeType || 'Unavailable';
 
-  const resStr = currentMeta.width && currentMeta.height ? `${currentMeta.width}×${currentMeta.height}` : 'Unavailable';
-  $('inspResolution').textContent = currentMeta.aspectRatio ? `${resStr} • ${currentMeta.aspectRatio}` : resStr;
-  $('inspRotation').textContent = currentMeta.rotationDegrees != null ? `${currentMeta.rotationDegrees}°` : 'Unavailable';
+  const resStr = m.width && m.height ? `${m.width}×${m.height}` : 'Unavailable';
+  $('inspResolution').textContent = m.aspectRatio ? `${resStr} • ${m.aspectRatio}` : resStr;
+  $('inspRotation').textContent = m.rotationDegrees != null ? `${m.rotationDegrees}°` : 'Unavailable';
 
   const fpsParts = [];
-  if (currentMeta.fps) fpsParts.push(`${currentMeta.fps} FPS`);
-  if (currentMeta.isVfr === true) fpsParts.push('VFR');
-  else if (currentMeta.isVfr === false) fpsParts.push('CFR');
-  if (currentMeta.avgGopFrames) fpsParts.push(`GOP ~${currentMeta.avgGopFrames}f`);
+  if (m.fps) fpsParts.push(`${m.fps} FPS`);
+  if (m.isVfr === true) fpsParts.push('VFR');
+  else if (m.isVfr === false) fpsParts.push('CFR');
+  if (m.avgGopFrames) fpsParts.push(`GOP ~${m.avgGopFrames}f`);
   $('inspFps').textContent = fpsParts.join(' • ') || 'Unavailable';
-  $('inspDuration').textContent = currentMeta.durationSeconds ? `${currentMeta.durationSeconds}s` : 'Unavailable';
+  $('inspDuration').textContent = m.durationSeconds ? `${m.durationSeconds}s` : 'Unavailable';
 
-  $('inspVideoCodec').textContent = currentMeta.videoCodec || 'Unavailable';
+  $('inspVideoCodec').textContent = m.videoCodec || 'Unavailable';
   const profileParts = [];
-  if (currentMeta.videoProfile) profileParts.push(currentMeta.videoProfile);
-  if (currentMeta.bitDepth) profileParts.push(`${currentMeta.bitDepth}-bit`);
-  if (currentMeta.chromaSubsampling) profileParts.push(currentMeta.chromaSubsampling);
+  if (m.videoProfile) profileParts.push(m.videoProfile);
+  if (m.bitDepth) profileParts.push(`${m.bitDepth}-bit`);
+  if (m.chromaSubsampling) profileParts.push(m.chromaSubsampling);
   $('inspProfile').textContent = profileParts.join(' • ') || 'Unavailable';
-  $('inspPixelFormat').textContent = currentMeta.pixelFormat || 'Unavailable';
+  $('inspPixelFormat').textContent = m.pixelFormat || 'Unavailable';
 
-  const vBps = currentMeta.videoBitrateBps ?? currentMeta.estimatedContainerBitrateBps;
+  const vBps = m.videoBitrateBps ?? m.estimatedContainerBitrateBps;
   const vText = vBps ? `${(vBps / 1_000_000).toFixed(2)} Mbps` : 'Unavailable';
-  const aText = currentMeta.audioBitrateBps ? `${Math.round(currentMeta.audioBitrateBps / 1000)}k` : '—';
+  const aText = m.audioBitrateBps ? `${Math.round(m.audioBitrateBps / 1000)}k` : '—';
   $('inspVideoBitrate').textContent = `${vText} / ${aText}`;
 
-  $('inspColorPrimaries').textContent = currentMeta.colorPrimaries || 'Unavailable';
-  const tmParts = [currentMeta.transferCharacteristics, currentMeta.matrixCoefficients].filter(Boolean);
+  const byteRateBps = m.durationSeconds && m.durationSeconds > 0 && m.fileSizeBytes > 0
+    ? m.fileSizeBytes / m.durationSeconds
+    : vBps ? vBps / 8 : null;
+  if ($('inspByteRate')) {
+    $('inspByteRate').textContent = byteRateBps
+      ? `${formatBytes(byteRateBps)}/s (${Math.round(byteRateBps)} B/s)`
+      : 'Unavailable';
+  }
+
+  $('inspColorPrimaries').textContent = m.colorPrimaries || 'Unavailable';
+  const tmParts = [m.transferCharacteristics, m.matrixCoefficients].filter(Boolean);
   $('inspTransferMatrix').textContent = tmParts.length ? tmParts.join(' / ') : 'Unavailable';
-  $('inspHdr').textContent = currentMeta.hdrMetadata || (currentMeta.hdr10Detected ? 'HDR10' : 'SDR / Unavailable');
+  $('inspHdr').textContent = m.hdrMetadata || (m.hdr10Detected ? 'HDR10' : 'SDR / Unavailable');
 
   const clliParts = [];
-  if (currentMeta.maxCllNits) clliParts.push(`${currentMeta.maxCllNits}/${currentMeta.maxFallNits ?? '—'} nits`);
-  if (currentMeta.masteringDisplayLuminance) clliParts.push(currentMeta.masteringDisplayLuminance);
+  if (m.maxCllNits) clliParts.push(`${m.maxCllNits}/${m.maxFallNits ?? '—'} nits`);
+  if (m.masteringDisplayLuminance) clliParts.push(m.masteringDisplayLuminance);
   $('inspClli').textContent = clliParts.join(' • ') || 'Unavailable';
 
-  if (currentMeta.audioPresent) {
+  if (m.audioPresent) {
     const audioParts = [];
-    if (currentMeta.audioCodec) audioParts.push(currentMeta.audioCodec);
-    if (currentMeta.audioSampleRateHz) audioParts.push(`${(currentMeta.audioSampleRateHz / 1000).toFixed(1)} kHz`);
-    if (currentMeta.audioChannels) audioParts.push(`${currentMeta.audioChannels}ch`);
+    if (m.audioCodec) audioParts.push(m.audioCodec);
+    if (m.audioSampleRateHz) audioParts.push(`${(m.audioSampleRateHz / 1000).toFixed(1)} kHz`);
+    if (m.audioChannels) audioParts.push(`${m.audioChannels}ch`);
     $('inspAudioCodec').textContent = audioParts.join(' • ') || 'Audio track present';
   } else {
     $('inspAudioCodec').textContent = 'No audio track detected';
   }
 
-  $('inspSizeDelta').textContent = `${formatBytes(currentMeta.fileSizeBytes)} → ${formatBytes(currentMeta.fileSizeBytes)} (0 B delta)`;
-  $('inspSha256').textContent = currentIntegrity?.sha256 || 'Unavailable';
+  if (currentMeta && preparedMeta) {
+    $('inspSizeDelta').textContent = `${formatBytes(currentMeta.fileSizeBytes)} → ${formatBytes(preparedMeta.fileSizeBytes)}`;
+  } else {
+    $('inspSizeDelta').textContent = `${formatBytes(m.fileSizeBytes)} → ${formatBytes(m.fileSizeBytes)} (0 B delta)`;
+  }
+  $('inspSha256').textContent = preparedHash || currentIntegrity?.sha256 || 'Unavailable';
 
   $('inspHistoryPre').textContent = processingHistory.length
     ? processingHistory.map((h) => `${h.timestamp} • ${h.operation} (${formatBytes(h.originalSize)} → ${formatBytes(h.processedSize)})`).join('\n')
     : 'No processing history yet.';
 
-  const atoms = currentMeta.atomTree || [];
+  const atoms = m.atomTree || [];
   $('inspAtomTree').textContent = atoms.length
     ? atoms.map((a) => `${'  '.repeat(a.depth)}${a.type} @ 0x${a.offset.toString(16)} (${a.size} B)`).join('\n')
     : 'No container boxes parsed.';
-  $('inspHexDump').textContent = currentMeta.headerHexPreview || '';
+  $('inspHexDump').textContent = m.headerHexPreview || '';
 }
 
 function renderDiagnostics() {
   const list = $('diagnosticsList');
   list.innerHTML = '';
-  const items = buildDiagnostics(currentMeta, currentSettings);
+  const items = buildDiagnostics(preparedMeta || currentMeta, currentSettings);
   for (const item of items) {
     const li = document.createElement('li');
     li.className = `diag-${item.level}`;
@@ -562,15 +666,15 @@ function renderErrorLedger() {
   }
 }
 
-function renderComparison(transferredMeta = null, transferredHash = null) {
+function renderComparison(sentMeta = transferredMeta, sentHash = null) {
   const tbody = $('comparisonBody');
   const comparison = buildFourStageComparison({
     originalMeta: currentMeta,
     originalHash: currentIntegrity?.sha256 || null,
-    browserPreparedMeta: currentMeta,
-    browserPreparedHash: currentIntegrity?.sha256 || null,
-    transferredMeta,
-    transferredHash,
+    browserPreparedMeta: preparedMeta || currentMeta,
+    browserPreparedHash: preparedHash || currentIntegrity?.sha256 || null,
+    transferredMeta: sentMeta,
+    transferredHash: sentHash,
     publishedMeta
   });
 
@@ -655,6 +759,167 @@ $('btnInspectPublished').addEventListener('click', async () => {
   }
 });
 
+$('btnRunWebCodecs')?.addEventListener('click', async () => {
+  if (!currentFile) {
+    $('processingStatusLog').textContent = 'Select a video file first before running WebCodecs 4K/8K or FPS encoding.';
+    return;
+  }
+  const opts = getCustomOptions();
+  $('processingModeSelect').value = PROCESSING_MODES.CUSTOM;
+  updateProcessingModeUi();
+  $('webcodecsProgressWrap')?.classList.remove('hidden');
+  $('btnRunWebCodecs').disabled = true;
+
+  try {
+    const res = await transcodeVideoWithWebCodecs({
+      file: currentFile,
+      resolution: opts.resolution === 'source' ? 'source' : opts.resolution,
+      fps: opts.fps,
+      bitrateMbps: opts.bitrateMbps,
+      codec: opts.codec,
+      strictBitrate: opts.strictBitrate,
+      sourceMeta: currentMeta,
+      onProgress: ({ percent, frame, totalFrames, width, height, fps }) => {
+        if ($('webcodecsProgressFill')) $('webcodecsProgressFill').style.width = `${percent}%`;
+        if ($('webcodecsProgressText')) $('webcodecsProgressText').textContent = `${percent}% (frame ${frame}/${totalFrames})`;
+        if ($('webcodecsTargetText')) $('webcodecsTargetText').textContent = `${width}x${height} @ ${fps}fps`;
+      }
+    });
+
+    preparedFile = res.outputFile;
+    preparedMeta = res.actualMeta;
+    const integrity = await computeFileIntegrity(preparedFile);
+    preparedHash = integrity.sha256;
+
+    processingHistory.unshift({
+      mode: PROCESSING_MODES.CUSTOM,
+      timestamp: new Date().toISOString(),
+      originalSize: currentFile.size,
+      processedSize: preparedFile.size,
+      operation: `WebCodecs ${preparedMeta.width}x${preparedMeta.height} @ ${preparedMeta.fps}fps (${opts.bitrateMbps}M)`
+    });
+
+    $('btnDownloadTranscoded')?.classList.remove('hidden');
+    $('processingStatusLog').textContent = `Encoded & Verified: ${preparedFile.name} (${formatBytes(preparedFile.size)}) via ${res.encoderInfo.hardwareAcceleration}.`;
+    if ($('webcodecsAuditResult')) {
+      $('webcodecsAuditResult').textContent = `${res.audit.passed ? 'BINARY AUDIT PASS' : 'AUDIT WARNING'}: ${res.audit.summary}`;
+      $('webcodecsAuditResult').style.color = res.audit.passed ? 'var(--ok)' : 'var(--warn)';
+    }
+
+    renderAllViews();
+    updateChunkPlanSummary();
+  } catch (err) {
+    $('processingStatusLog').textContent = `WebCodecs error: ${err.message}`;
+    if ($('webcodecsAuditResult')) {
+      $('webcodecsAuditResult').textContent = 'Hardware encoder rejected profile or decoder unsupported. Use Python FFmpeg Companion below for unrestricted 8K / 480 FPS / AVI / FLV.';
+      $('webcodecsAuditResult').style.color = 'var(--danger)';
+    }
+    await sendBg({
+      type: 'TMX_RECORD_ERROR',
+      error: {
+        component: 'webcodecs-engine',
+        code: err.errorCode || 'WEBCODECS_UNSUPPORTED_PROFILE',
+        operation: 'transcodeVideoWithWebCodecs',
+        detail: err.message
+      }
+    });
+    await refreshBackgroundSession();
+  } finally {
+    $('btnRunWebCodecs').disabled = false;
+  }
+});
+
+$('btnDownloadTranscoded')?.addEventListener('click', () => {
+  if (!preparedFile) return;
+  const url = URL.createObjectURL(preparedFile);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = preparedFile.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+});
+
+$('btnProbePython')?.addEventListener('click', checkPythonBridgeStatus);
+
+$('btnRunPythonEncode')?.addEventListener('click', async () => {
+  if (!currentFile) {
+    $('pythonBridgeStatus').textContent = 'Select a video file first.';
+    return;
+  }
+  const opts = getCustomOptions();
+  $('btnRunPythonEncode').disabled = true;
+  $('pythonBridgeStatus').textContent = 'Sending job to local Python FFmpeg worker (127.0.0.1:8765)...';
+  try {
+    const res = await transcodeViaPythonCompanion({
+      file: currentFile,
+      resolution: opts.resolution === 'source' ? '2160x3840' : opts.resolution,
+      fps: opts.fps,
+      bitrateMbps: opts.bitrateMbps,
+      codec: opts.codec
+    });
+    preparedFile = res.outputFile;
+    preparedMeta = res.actualMeta;
+    const integrity = await computeFileIntegrity(preparedFile);
+    preparedHash = integrity.sha256;
+    $('btnDownloadTranscoded')?.classList.remove('hidden');
+    $('pythonBridgeStatus').textContent = `Python FFmpeg Complete (${res.audit.passed ? 'PASS' : 'CHECK'}): ${res.audit.summary}`;
+    renderAllViews();
+    updateChunkPlanSummary();
+  } catch (err) {
+    $('pythonBridgeStatus').textContent = `Python Bridge failed: ${err.message}`;
+  } finally {
+    $('btnRunPythonEncode').disabled = false;
+  }
+});
+
+$('btnDownloadPythonScript')?.addEventListener('click', async () => {
+  try {
+    const pyUrl = api?.runtime?.getURL ? api.runtime.getURL('companion/tmx_ffmpeg_bridge.py') : 'companion/tmx_ffmpeg_bridge.py';
+    const res = await fetch(pyUrl);
+    const text = await res.text();
+    const blob = new Blob([text], { type: 'text/x-python' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'tmx_ffmpeg_bridge.py';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('pythonBridgeStatus').textContent = 'Downloaded tmx_ffmpeg_bridge.py. Run: python3 tmx_ffmpeg_bridge.py serve';
+  } catch {
+    $('pythonBridgeStatus').textContent = 'Could not read companion/tmx_ffmpeg_bridge.py from bundle.';
+  }
+});
+
+$('btnProbeWebCodecsMatrix')?.addEventListener('click', async () => {
+  const tbody = $('webcodecsMatrixBody');
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="5" class="muted">Probing device MediaCodec profiles (1080p → 8K @ 480 FPS)...</td></tr>';
+  const matrix = await probeWebCodecsCapabilityMatrix();
+  tbody.innerHTML = '';
+  if (!matrix.available) {
+    tbody.innerHTML = '<tr><td colspan="5" class="muted">WebCodecs VideoEncoder unavailable in this browser.</td></tr>';
+    return;
+  }
+  for (const row of matrix.matrix) {
+    const tr = document.createElement('tr');
+    const mk = (txt, ok) => {
+      const td = document.createElement('td');
+      td.textContent = txt;
+      if (ok === true) td.style.color = 'var(--ok)';
+      if (ok === false) td.style.color = 'var(--text-muted)';
+      return td;
+    };
+    tr.append(
+      mk(row.label),
+      mk(row.h264 ? 'YES' : 'NO', row.h264),
+      mk(row.hevc ? 'YES' : 'NO', row.hevc),
+      mk(row.vp9 ? 'YES' : 'NO', row.vp9),
+      mk(row.accel)
+    );
+    tbody.appendChild(tr);
+  }
+});
+
 $('btnValidateProcessing').addEventListener('click', async () => {
   const mode = $('processingModeSelect').value || PROCESSING_MODES.ORIGINAL_PRESERVATION;
   const validation = validateProcessingRequest({
@@ -698,18 +963,20 @@ $('btnFallbackMode1').addEventListener('click', async () => {
 });
 
 $('btnVerifyChunkPlan').addEventListener('click', () => {
-  if (!currentFile) {
+  const target = preparedFile || currentFile;
+  if (!target) {
     $('uploadStatusLog').textContent = 'Select a video file first to compute sequential chunk ranges.';
     return;
   }
-  const plan = planSequentialChunks(currentFile.size, getSelectedChunkBytes());
+  const plan = planSequentialChunks(target.size, getSelectedChunkBytes());
   updateChunkPlanSummary();
   $('uploadStatusLog').textContent =
     `Verified ${plan.chunkCount} chunk(s) × ${formatBytes(plan.chunkSizeBytes)} • First Content-Range: ${plan.chunks[0].contentRange}`;
 });
 
 $('btnStartChunkUpload').addEventListener('click', async () => {
-  if (!currentFile) {
+  const targetFile = preparedFile || currentFile;
+  if (!targetFile) {
     $('uploadStatusLog').textContent = 'Select an original video file before starting transfer.';
     return;
   }
@@ -720,8 +987,8 @@ $('btnStartChunkUpload').addEventListener('click', async () => {
     return;
   }
 
-  const plan = planSequentialChunks(currentFile.size, getSelectedChunkBytes());
-  const jobId = `up_${currentFile.name}_${currentFile.size}`;
+  const plan = planSequentialChunks(targetFile.size, getSelectedChunkBytes());
+  const jobId = `up_${targetFile.name}_${targetFile.size}`;
   activeAbortController = new AbortController();
   $('btnCancelUpload').disabled = false;
   $('btnStartChunkUpload').disabled = true;
@@ -731,9 +998,9 @@ $('btnStartChunkUpload').addEventListener('click', async () => {
     type: 'TMX_UPSERT_JOB',
     job: {
       id: jobId,
-      fileName: currentFile.name,
-      byteLength: currentFile.size,
-      sha256: currentIntegrity?.sha256 || null,
+      fileName: targetFile.name,
+      byteLength: targetFile.size,
+      sha256: preparedHash || currentIntegrity?.sha256 || null,
       mode: currentSettings.processingMode,
       status: 'uploading',
       chunkCount: plan.chunkCount,
@@ -744,7 +1011,7 @@ $('btnStartChunkUpload').addEventListener('click', async () => {
 
   try {
     const res = await executeChunkedUpload({
-      file: currentFile,
+      file: targetFile,
       uploadUrl: endpoint,
       chunkSizeBytes: getSelectedChunkBytes(),
       startChunkIndex: resumeChunkIndex,
@@ -772,12 +1039,13 @@ $('btnStartChunkUpload').addEventListener('click', async () => {
     resumeChunkIndex = 0;
     $('btnStartChunkUpload').textContent = 'Run Transfer';
     $('uploadStatusLog').textContent =
-      `Completed ${res.chunkCount} chunk(s) (${formatBytes(res.uploadedBytes)}) with original SHA-256 preserved.`;
+      `Completed ${res.chunkCount} chunk(s) (${formatBytes(res.uploadedBytes)}) with SHA-256 preserved.`;
     await sendBg({
       type: 'TMX_UPSERT_JOB',
       job: { id: jobId, status: 'completed', nextChunkIndex: res.chunkCount, chunkCount: res.chunkCount }
     });
-    renderComparison(currentMeta, currentIntegrity?.sha256 || null);
+    transferredMeta = preparedMeta || currentMeta;
+    renderComparison(transferredMeta, preparedHash || currentIntegrity?.sha256 || null);
   } catch (err) {
     if (Number.isInteger(err.resumeFromChunkIndex)) {
       resumeChunkIndex = err.resumeFromChunkIndex;
@@ -822,9 +1090,9 @@ function buildCurrentReport() {
     session: bgState?.session || null,
     jobs: bgState?.jobs || [],
     errors: bgState?.errors || [],
-    metadata: currentMeta,
+    metadata: preparedMeta || currentMeta,
     integrity: currentIntegrity,
-    readiness: evaluateTikTokReadiness(currentMeta),
+    readiness: evaluateTikTokReadiness(preparedMeta || currentMeta),
     pageDiagnostics: bgState?.session?.pageDiagnostics || null
   });
 }
@@ -854,7 +1122,11 @@ $('btnExportReport').addEventListener('click', () => {
 $('btnClearData').addEventListener('click', async () => {
   await sendBg({ type: 'TMX_CLEAR_DATA', resetSettings: false });
   currentFile = null;
+  preparedFile = null;
   currentMeta = null;
+  preparedMeta = null;
+  preparedHash = null;
+  transferredMeta = null;
   currentIntegrity = null;
   publishedMeta = null;
   processingHistory = [];
@@ -867,9 +1139,43 @@ $('btnClearData').addEventListener('click', async () => {
   renderAllViews();
 });
 
+$('btnCopySha256')?.addEventListener('click', async () => {
+  const sha = preparedHash || currentIntegrity?.sha256 || $('inspSha256')?.textContent || '';
+  if (!sha || sha.includes('Not computed')) return;
+  const btn = $('btnCopySha256');
+  try {
+    await navigator.clipboard.writeText(sha);
+    if (btn) {
+      btn.textContent = 'Copied ✓';
+      setTimeout(() => { btn.textContent = 'Copy SHA'; }, 1400);
+    }
+  } catch {
+    if (btn) btn.textContent = 'Denied';
+  }
+});
+
+$('btnFillHandoffSample')?.addEventListener('click', () => {
+  const m = preparedMeta || currentMeta;
+  const template = {
+    bridgeProtocol: 'tmx-handoff-v2',
+    fileName: m?.fileName || 'master_clip.mp4',
+    byteLength: m?.fileSizeBytes || 0,
+    sha256: preparedHash || currentIntegrity?.sha256 || '<64-char-sha256-hex>',
+    hdrSummary: m?.hdrMetadata || 'SDR',
+    generatedAtMs: Date.now()
+  };
+  $('handoffJsonInput').value = JSON.stringify(template, null, 2);
+  $('handoffVerifyResult').textContent = 'Template generated from current file telemetry. Tap Verify Android Manifest to test.';
+  $('handoffVerifyResult').style.color = 'var(--text-muted)';
+});
+
 $('btnVerifyHandoff').addEventListener('click', async () => {
   try {
-    const res = verifyAndroidPairingManifest($('handoffJsonInput').value.trim(), currentMeta, currentIntegrity);
+    const res = verifyAndroidPairingManifest(
+      $('handoffJsonInput').value.trim(),
+      preparedMeta || currentMeta,
+      preparedHash ? { sha256: preparedHash, byteLength: preparedFile?.size } : currentIntegrity
+    );
     $('handoffVerifyResult').textContent = res.summary;
     $('handoffVerifyResult').style.color = res.matched ? 'var(--ok)' : 'var(--danger)';
   } catch (err) {
