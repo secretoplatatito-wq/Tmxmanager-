@@ -13,6 +13,8 @@ class ExtensionPackager(private val context: Context) {
     companion object {
         const val XPI_ASSET_NAME = "tmx-tiktok-hq-bridge.xpi"
         const val ZIP_ASSET_NAME = "tmx-tiktok-hq-bridge.zip"
+        const val LEMUR_ZIP_ASSET_NAME = "tmx-tiktok-hq-bridge-lemur.zip"
+        const val LEMUR_CRX_ASSET_NAME = "tmx-tiktok-hq-bridge-lemur.crx"
     }
 
     suspend fun getAssetSizeAndHash(assetName: String): Pair<Long, String> = withContext(Dispatchers.IO) {

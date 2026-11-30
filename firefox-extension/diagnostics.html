@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TMX Bridge — Full Compatibility &amp; Diagnostics</title>
+  <link rel="stylesheet" href="popup.css" />
+  <style>
+    html, body {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+    .diag-wide-pre {
+      max-height: 360px;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body data-theme="obsidian-violet">
+  <div class="app-shell">
+    <header class="glass-header">
+      <div class="brand-row">
+        <div class="brand-badge">TMX</div>
+        <div class="brand-copy">
+          <h1>TMX TikTok HQ Bridge — System Diagnostics</h1>
+          <p class="subtitle">Lemur Browser / Android Chromium / Firefox MV3 Capability &amp; Privacy Ledger</p>
+        </div>
+        <button type="button" class="btn-mini" id="btnRefreshDiag">Re-Probe</button>
+      </div>
+    </header>
+
+    <div class="glass-card">
+      <h2>Runtime Environment &amp; Browser Matrix</h2>
+      <div class="kv-grid" id="envGrid">
+        <div class="kv-item"><span>Browser Detection</span><strong id="envBrowser">—</strong></div>
+        <div class="kv-item"><span>Engine / Version</span><strong id="envEngine">—</strong></div>
+        <div class="kv-item"><span>Platform / UA Mode</span><strong id="envPlatform">—</strong></div>
+        <div class="kv-item"><span>Manifest / Worker</span><strong id="envManifest">—</strong></div>
+        <div class="kv-item"><span>Device Memory Hint</span><strong id="envMemory">—</strong></div>
+        <div class="kv-item"><span>Storage Free Quota</span><strong id="envStorage">—</strong></div>
+      </div>
+    </div>
+
+    <div class="glass-card">
+      <h2>Extension &amp; Web API Capability Matrix</h2>
+      <div class="table-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>Capability / API</th>
+              <th>Status</th>
+              <th>Impact on TMX Bridge</th>
+            </tr>
+          </thead>
+          <tbody id="apiMatrixBody"></tbody>
+        </table>
+      </div>
+      <ul class="diag-list compact-list" id="envLimitations"></ul>
+    </div>
+
+    <div class="glass-card">
+      <h2>Persisted Jobs &amp; Error Ledger</h2>
+      <ul class="diag-list" id="diagErrorsList"></ul>
+      <h2 style="margin-top: 12px;">Recent Redacted Activity</h2>
+      <ul class="activity-list" id="diagActivityList"></ul>
+    </div>
+
+    <div class="glass-card">
+      <h2>Redacted Diagnostic Export</h2>
+      <p class="hint">Cookies, tokens, and upload URL query signatures are automatically replaced with [REDACTED].</p>
+      <div class="action-row">
+        <button type="button" class="btn-primary" id="btnCopyFullReport">Copy Diagnostic Report</button>
+        <button type="button" class="btn-secondary" id="btnDownloadFullReport">Export Redacted JSON</button>
+        <button type="button" class="btn-danger" id="btnWipeAllData">Clear Local Data</button>
+      </div>
+      <p class="status-log" id="diagFullStatus">Ready.</p>
+      <pre class="atom-pre diag-wide-pre" id="diagRawJson"></pre>
+    </div>
+  </div>
+  <script type="module" src="diagnostics.js"></script>
+</body>
+</html>

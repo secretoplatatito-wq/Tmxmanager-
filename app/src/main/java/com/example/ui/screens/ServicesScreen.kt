@@ -90,6 +90,14 @@ fun ServicesScreen(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri -> uri?.let { onExportExtension(ExtensionPackager.ZIP_ASSET_NAME, it) } }
 
+    val saveLemurZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> uri?.let { onExportExtension(ExtensionPackager.LEMUR_ZIP_ASSET_NAME, it) } }
+
+    val saveLemurCrxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-chrome-extension")
+    ) { uri -> uri?.let { onExportExtension(ExtensionPackager.LEMUR_CRX_ASSET_NAME, it) } }
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
@@ -286,9 +294,9 @@ fun ServicesScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("TMX TikTok HQ Bridge (Firefox Extension)", style = MaterialTheme.typography.titleMedium, color = SpecularWhite)
+                        Text("TMX TikTok HQ Bridge (Lemur & Firefox Extension)", style = MaterialTheme.typography.titleMedium, color = SpecularWhite)
                         Text(
-                            text = "Preserves original video bytes locally, inspects ISOBMFF/EBML headers & HDR10 atoms, verifies full streaming SHA-256 integrity, and manages chunked uploads.",
+                            text = "Preserves original video bytes locally, inspects ISOBMFF/EBML headers, color/rotation/HDR10 atoms, verifies bounded 4 MB streaming SHA-256 (up to 20 GB local target), and attaches unmodified files on /tiktokstudio/upload.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -303,6 +311,34 @@ fun ServicesScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
+                                onClick = { saveLemurZipLauncher.launch(ExtensionPackager.LEMUR_ZIP_ASSET_NAME) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_lemur_zip_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = "Export Lemur Browser ZIP")
+                                Spacer(Modifier.width(6.dp))
+                                Text("Lemur .ZIP")
+                            }
+                            OutlinedButton(
+                                onClick = { saveLemurCrxLauncher.launch(ExtensionPackager.LEMUR_CRX_ASSET_NAME) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_lemur_crx_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = "Export Lemur self-signed CRX3")
+                                Spacer(Modifier.width(6.dp))
+                                Text("Lemur .CRX")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
                                 onClick = { saveXpiLauncher.launch(ExtensionPackager.XPI_ASSET_NAME) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -330,7 +366,7 @@ fun ServicesScreen(
                             onClick = {
                                 scope.launch {
                                     val shareIntent = onBuildShareIntent(ExtensionPackager.XPI_ASSET_NAME)
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share Firefox Extension (.xpi)"))
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share Extension (.xpi)"))
                                 }
                             },
                             modifier = Modifier
@@ -344,7 +380,7 @@ fun ServicesScreen(
                         }
 
                         Text(
-                            text = "Firefox Android: Requires Firefox Nightly/Beta/Fennec (unsigned .xpi sideloading is blocked in Play Store Firefox Release). Enable Developer options -> Install add-on from file, then open TikTok Studio in Desktop Mode.\nDesktop Firefox: Extract .zip and load manifest.json via about:debugging#/runtime/this-firefox.",
+                            text = "Lemur Browser (Android): Open Extensions -> Enable Developer Mode -> + (from .zip / .crx), select Lemur .ZIP or self-signed .CRX, then open https://www.tiktok.com/tiktokstudio/upload in Desktop Mode.\nFirefox Android: Requires Firefox Nightly/Beta/Fennec for unsigned .xpi sideloading.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

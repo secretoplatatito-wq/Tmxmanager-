@@ -1,7 +1,10 @@
 /**
- * TMX TikTok HQ Bridge — Core Media Inspection, Integrity, Readiness Audit & Upload Planning Engine
- * Works in Firefox WebExtension (Desktop 140+ / Android 142+) and Node.js test environments.
+ * TMX TikTok HQ Bridge — Core Media Inspection, Integrity, Readiness Audit,
+ * 20 GB Bounded-Memory Streaming & Upload Planning Engine.
+ * Runs in Lemur/Chromium MV3, Firefox MV3, and Node.js test environments.
  */
+
+import { sanitizeUrlForLogs } from './diagnostics-engine.js';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   autoInspect: true,
@@ -11,14 +14,19 @@ export const DEFAULT_SETTINGS = Object.freeze({
   detailedDiagnostics: true,
   showPageGuardHud: true,
   preferredChunkSizeMb: 10,
+  processingMode: 'original_preservation',
   themeAccent: 'obsidian-violet' // 'obsidian-violet' | 'midnight-plum' | 'neon-amethyst'
 });
 
 export const TIKTOK_GUIDELINES = Object.freeze({
-  maxRecommendedFileBytes: 4 * 1024 * 1024 * 1024, // 4 GB Content Posting API / Web upper bound
-  minChunkSizeBytes: 5 * 1024 * 1024,              // 5 MB
-  maxChunkSizeBytes: 64 * 1024 * 1024,             // 64 MB
-  defaultChunkSizeBytes: 10 * 1024 * 1024,         // 10 MB
+  maxRecommendedFileBytes: 4 * 1024 * 1024 * 1024,          // 4 GB Content Posting API documented limit
+  maxContentPostingApiBytes: 4 * 1024 * 1024 * 1024,        // 4 GB
+  largeFileArchitectureTargetBytes: 20 * 1024 * 1024 * 1024,// 20 GB File.slice() streaming architecture target
+  minChunkSizeBytes: 5 * 1024 * 1024,                       // 5 MB
+  maxChunkSizeBytes: 64 * 1024 * 1024,                      // 64 MB
+  finalChunkMaxBytes: 128 * 1024 * 1024,                    // 128 MB trailing absorb limit
+  maxChunkCount: 1000,                                      // TikTok sequential chunk cap
+  defaultChunkSizeBytes: 10 * 1024 * 1024,                  // 10 MB
   supportedContainers: ['mp4', 'mov', 'webm'],
   recommendedCodecs: ['H.264 / AVC', 'H.265 / HEVC'],
   serverTranscodeNote:
@@ -147,6 +155,10 @@ export async function computeSha256Hex(arrayBuffer) {
   return new Sha256Stream().update(arrayBuffer).digestHex();
 }
 
+/**
+ * Computes full-file SHA-256 strictly in bounded File.slice() windows (default 4 MB).
+ * Safe for multi-GB files up to the 20 GB target without allocating a full-file ArrayBuffer.
+ */
 export async function computeFileIntegrity(file, options = {}) {
   if (!file) throw new Error('No file provided for integrity hashing.');
   const { onProgress = () => {}, signal = null, chunkSizeBytes = 4 * 1024 * 1024 } = options;
@@ -161,12 +173,14 @@ export async function computeFileIntegrity(file, options = {}) {
       sha256,
       mode: 'full-file-sha256',
       byteLength: size,
-      verifiedFullBytes: true
+      verifiedFullBytes: true,
+      workingBufferBytes: size
     };
   }
 
   const hasher = new Sha256Stream();
   let offset = 0;
+  let slicesProcessed = 0;
   while (offset < size) {
     if (signal?.aborted) {
       throw new Error(`Hashing aborted at ${offset}/${size} bytes.`);
@@ -175,15 +189,69 @@ export async function computeFileIntegrity(file, options = {}) {
     const sliceBuf = await file.slice(offset, end).arrayBuffer();
     hasher.update(sliceBuf);
     offset = end;
+    slicesProcessed += 1;
     const pct = size > 0 ? Math.round((offset / size) * 100) : 100;
-    onProgress({ processedBytes: offset, totalBytes: size, percent: pct });
+    onProgress({ processedBytes: offset, totalBytes: size, percent: pct, slicesProcessed });
+    if (slicesProcessed % 8 === 0) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
   }
 
   return {
     sha256: hasher.digestHex(),
     mode: 'streaming-full-sha256',
     byteLength: size,
-    verifiedFullBytes: true
+    verifiedFullBytes: true,
+    workingBufferBytes: chunkSizeBytes
+  };
+}
+
+export function validateLargeFileFeasibility(fileSizeBytes, capabilities = null, ffmpegProbe = null) {
+  const bytes = Number(fileSizeBytes || 0);
+  const warnings = [];
+  const blockers = [];
+
+  const within20GbTarget = bytes > 0 && bytes <= TIKTOK_GUIDELINES.largeFileArchitectureTargetBytes;
+  const withinTikTokApiCap = bytes > 0 && bytes <= TIKTOK_GUIDELINES.maxContentPostingApiBytes;
+
+  if (bytes <= 0) {
+    blockers.push('File size is 0 bytes.');
+  }
+  if (bytes > TIKTOK_GUIDELINES.largeFileArchitectureTargetBytes) {
+    blockers.push(
+      `File (${formatBytes(bytes)}) exceeds the extension's 20 GB streaming architecture upper target.`
+    );
+  }
+  if (!withinTikTokApiCap && within20GbTarget) {
+    warnings.push(
+      `File (${formatBytes(bytes)}) exceeds TikTok's documented 4 GB Content Posting API cap; web Studio behavior above 4 GB is UNVERIFIED.`
+    );
+  }
+
+  const freeBrowserStorage = capabilities?.storageEstimate?.freeBytes;
+  if (typeof freeBrowserStorage === 'number' && bytes > freeBrowserStorage) {
+    warnings.push(
+      `Origin storage quota (${formatBytes(freeBrowserStorage)}) is smaller than file (${formatBytes(bytes)}); avoid creating duplicate local copies and keep Mode 1 Original Preservation.`
+    );
+  }
+
+  const wasmSafeBytes = ffmpegProbe?.safeMaxFileBytes ?? 256 * 1024 * 1024;
+  const localFfmpegSupportedForSize = Boolean(ffmpegProbe?.available) && bytes <= wasmSafeBytes;
+  if (bytes > wasmSafeBytes) {
+    warnings.push(
+      `File (${formatBytes(bytes)}) exceeds safe browser FFmpeg WASM memory ceiling (${formatBytes(wasmSafeBytes)}); only streaming Mode 1 Original Preservation runs safely.`
+    );
+  }
+
+  return {
+    fileSizeBytes: bytes,
+    within20GbArchitectureTarget: within20GbTarget,
+    withinTikTokDocumented4GbLimit: withinTikTokApiCap,
+    streamingHashSupported: Boolean(capabilities?.apis?.fileSlice ?? true),
+    localFfmpegSupportedForSize,
+    wasmSafeMaxBytes: wasmSafeBytes,
+    warnings,
+    blockers
   };
 }
 
@@ -245,6 +313,28 @@ export function formatHeaderHexPreview(bytes, maxBytes = 64) {
   return lines.join('\n');
 }
 
+function gcd(a, b) {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x || 1;
+}
+
+export function computeAspectRatioLabel(width, height) {
+  if (!width || !height || width <= 0 || height <= 0) return null;
+  const g = gcd(width, height);
+  const rw = width / g;
+  const rh = height / g;
+  const dec = Number((width / height).toFixed(3));
+  if (Math.abs(dec - 9 / 16) < 0.02) return `9:16 (${dec})`;
+  if (Math.abs(dec - 16 / 9) < 0.02) return `16:9 (${dec})`;
+  return `${rw}:${rh} (${dec})`;
+}
+
 /**
  * Parses binary container headers (ISOBMFF MP4/MOV or EBML WebM/MKV) deeply.
  * Never fabricates missing fields: unavailable measurements remain null.
@@ -264,19 +354,29 @@ export function inspectBinaryMediaHeader(arrayBuffer, fileName = '', mimeType = 
     durationSeconds: null,
     width: null,
     height: null,
+    aspectRatio: null,
+    rotationDegrees: null,
     fps: null,
+    isVfr: null,
     videoCodec: null,
     videoProfile: null,
     bitDepth: null,
     chromaSubsampling: null,
+    pixelFormat: null,
+    audioPresent: false,
     audioCodec: null,
     audioSampleRateHz: null,
     audioChannels: null,
     videoBitrateBps: null,
     audioBitrateBps: null,
     estimatedContainerBitrateBps: null,
+    colorPrimaries: null,
+    transferCharacteristics: null,
+    matrixCoefficients: null,
     colorSpace: null,
+    hdr10Detected: false,
     hdrMetadata: null,
+    masteringDisplayLuminance: null,
     dolbyVisionDetected: false,
     dolbyVisionProfile: null,
     maxCllNits: null,
@@ -295,9 +395,10 @@ export function inspectBinaryMediaHeader(arrayBuffer, fileName = '', mimeType = 
     return result;
   }
 
-  // Check EBML header (WebM / MKV): 0x1A 0x45 0xDF 0xA3
+  // EBML (WebM / MKV): 0x1A 0x45 0xDF 0xA3
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
     parseEbmlHeader(bytes, view, result);
+    if (result.width && result.height) result.aspectRatio = computeAspectRatioLabel(result.width, result.height);
     if (result.durationSeconds && result.durationSeconds > 0 && actualSize > 0 && !result.videoBitrateBps) {
       result.estimatedContainerBitrateBps = Math.round((actualSize * 8) / result.durationSeconds);
     }
@@ -305,13 +406,14 @@ export function inspectBinaryMediaHeader(arrayBuffer, fileName = '', mimeType = 
     return result;
   }
 
-  // Check ISOBMFF (MP4 / MOV) boxes
+  // ISOBMFF (MP4 / MOV)
   const firstType = readAscii(view, 4, 4);
   if (['ftyp', 'moov', 'mdat', 'free', 'wide', 'skip', 'moof'].includes(firstType)) {
     parseIsobmffBoxes(view, 0, view.byteLength, result, {}, 0);
     if (!result.containerFormat) {
       result.containerFormat = fileName.toLowerCase().endsWith('.mov') ? 'QuickTime / MOV' : 'MP4 (ISOBMFF)';
     }
+    if (result.width && result.height) result.aspectRatio = computeAspectRatioLabel(result.width, result.height);
     if (result.totalVideoFrames && result.keyframeCount && result.keyframeCount > 0) {
       result.avgGopFrames = Number((result.totalVideoFrames / result.keyframeCount).toFixed(1));
     }
@@ -339,38 +441,53 @@ function parseEbmlHeader(bytes, view, result) {
   else if (headerAscii.includes('V_MPEGH/ISO/HEVC')) result.videoCodec = 'H.265 / HEVC';
   else if (headerAscii.includes('V_MPEG4/ISO/AVC')) result.videoCodec = 'H.264 / AVC';
 
-  if (headerAscii.includes('A_OPUS')) result.audioCodec = 'Opus';
-  else if (headerAscii.includes('A_VORBIS')) result.audioCodec = 'Vorbis';
-  else if (headerAscii.includes('A_AAC')) result.audioCodec = 'AAC';
+  if (headerAscii.includes('A_OPUS')) {
+    result.audioCodec = 'Opus';
+    result.audioPresent = true;
+  } else if (headerAscii.includes('A_VORBIS')) {
+    result.audioCodec = 'Vorbis';
+    result.audioPresent = true;
+  } else if (headerAscii.includes('A_AAC')) {
+    result.audioCodec = 'AAC';
+    result.audioPresent = true;
+  }
 
-  // Scan top-level EBML Segment/Tracks elements via simple VINT tag matching where present
   for (let i = 0; i + 4 < scanLen; i++) {
-    // PixelWidth (0xB0) + small VINT length (0x82 = 2 bytes)
     if (bytes[i] === 0xb0 && bytes[i + 1] === 0x82 && i + 4 <= scanLen) {
       const w = view.getUint16(i + 2, false);
       if (w >= 64 && w <= 8192 && !result.width) result.width = w;
     }
-    // PixelHeight (0xBA) + small VINT length (0x82 = 2 bytes)
     if (bytes[i] === 0xba && bytes[i + 1] === 0x82 && i + 4 <= scanLen) {
       const h = view.getUint16(i + 2, false);
       if (h >= 64 && h <= 8192 && !result.height) result.height = h;
     }
-    // BitsPerChannel (0x55 0xB2) + 0x81 + 1 byte
     if (bytes[i] === 0x55 && bytes[i + 1] === 0xb2 && bytes[i + 2] === 0x81 && i + 4 <= scanLen) {
       const bits = bytes[i + 3];
-      if (bits === 8 || bits === 10 || bits === 12) result.bitDepth = bits;
+      if (bits === 8 || bits === 10 || bits === 12) {
+        result.bitDepth = bits;
+        result.pixelFormat = derivePixelFormat(bits, '4:2:0');
+      }
     }
-    // TransferCharacteristics (0x55 0xBA) + 0x81 + 1 byte
     if (bytes[i] === 0x55 && bytes[i + 1] === 0xba && bytes[i + 2] === 0x81 && i + 4 <= scanLen) {
       const tr = bytes[i + 3];
-      if (tr === 16) result.hdrMetadata = 'HDR10 / SMPTE ST 2084 (PQ)';
-      else if (tr === 18) result.hdrMetadata = 'HLG / ARIB STD-B67';
+      if (tr === 16) {
+        result.transferCharacteristics = 'ST 2084 (PQ)';
+        result.hdr10Detected = true;
+        result.hdrMetadata = 'HDR10 / SMPTE ST 2084 (PQ)';
+      } else if (tr === 18) {
+        result.transferCharacteristics = 'HLG (ARIB STD-B67)';
+        result.hdrMetadata = 'HLG / ARIB STD-B67';
+      }
     }
-    // Primaries (0x55 0xBB) + 0x81 + 1 byte
     if (bytes[i] === 0x55 && bytes[i + 1] === 0xbb && bytes[i + 2] === 0x81 && i + 4 <= scanLen) {
       const p = bytes[i + 3];
-      if (p === 9) result.colorSpace = 'BT.2020';
-      else if (p === 1) result.colorSpace = 'BT.709';
+      if (p === 9) {
+        result.colorPrimaries = 'BT.2020';
+        result.colorSpace = 'BT.2020';
+      } else if (p === 1) {
+        result.colorPrimaries = 'BT.709';
+        result.colorSpace = 'BT.709';
+      }
     }
   }
 }
@@ -435,8 +552,21 @@ function parseIsobmffBoxes(view, start, end, result, context = {}, depth = 0) {
       }
     } else if (type === 'hdlr' && bodyStart + 12 <= bodyEnd) {
       context.handlerType = readAscii(view, bodyStart + 8, 4);
+      if (context.handlerType === 'soun') result.audioPresent = true;
     } else if (type === 'tkhd' && bodyStart + 84 <= bodyEnd) {
       const version = view.getUint8(bodyStart);
+      const matrixOffset = version === 1 ? bodyStart + 52 : bodyStart + 40;
+      if (matrixOffset + 20 <= bodyEnd) {
+        const rot = decodeRotationMatrix(
+          view.getInt32(matrixOffset, false),
+          view.getInt32(matrixOffset + 4, false),
+          view.getInt32(matrixOffset + 12, false),
+          view.getInt32(matrixOffset + 16, false)
+        );
+        if (rot !== null && context.handlerType !== 'soun') {
+          result.rotationDegrees = rot;
+        }
+      }
       const dimOffset = version === 1 ? bodyStart + 88 : bodyStart + 76;
       if (dimOffset + 8 <= bodyEnd) {
         const w = view.getUint32(dimOffset, false) >>> 16;
@@ -451,15 +581,16 @@ function parseIsobmffBoxes(view, start, end, result, context = {}, depth = 0) {
       if (entryCount > 0 && context.mediaTimescale > 0) {
         let totalSamples = 0;
         let totalDelta = 0;
+        const distinctDeltas = new Set();
         for (let e = 0; e < entryCount && bodyStart + 8 + (e + 1) * 8 <= bodyEnd; e++) {
           const count = view.getUint32(bodyStart + 8 + e * 8, false);
           const delta = view.getUint32(bodyStart + 12 + e * 8, false);
           totalSamples += count;
           totalDelta += count * delta;
+          if (count > 1 && delta > 0) distinctDeltas.add(delta);
         }
-        if (totalSamples > 0) {
-          result.totalVideoFrames = totalSamples;
-        }
+        if (totalSamples > 0) result.totalVideoFrames = totalSamples;
+        result.isVfr = distinctDeltas.size > 1;
         if (totalDelta > 0 && totalSamples > 0) {
           const avgDelta = totalDelta / totalSamples;
           result.fps = Number((context.mediaTimescale / avgDelta).toFixed(2));
@@ -467,9 +598,7 @@ function parseIsobmffBoxes(view, start, end, result, context = {}, depth = 0) {
       }
     } else if (type === 'stss' && bodyStart + 8 <= bodyEnd && context.handlerType === 'vide') {
       const keyCount = view.getUint32(bodyStart + 4, false);
-      if (keyCount > 0) {
-        result.keyframeCount = keyCount;
-      }
+      if (keyCount > 0) result.keyframeCount = keyCount;
     } else if (type === 'stsd' && bodyStart + 16 <= bodyEnd) {
       parseStsdEntries(view, bodyStart + 8, bodyEnd, result, context, depth + 1);
     } else if (type === 'colr' && bodyStart + 4 <= bodyEnd) {
@@ -478,17 +607,31 @@ function parseIsobmffBoxes(view, start, end, result, context = {}, depth = 0) {
         const primaries = view.getUint16(bodyStart + 4, false);
         const transfer = view.getUint16(bodyStart + 6, false);
         const matrix = view.getUint16(bodyStart + 8, false);
-        result.colorSpace = describeColorNclx(primaries, transfer, matrix);
-        if (transfer === 16) result.hdrMetadata = 'HDR10 / SMPTE ST 2084 (PQ)';
-        else if (transfer === 18) result.hdrMetadata = 'HLG / ARIB STD-B67';
+        result.colorPrimaries = describePrimaries(primaries);
+        result.transferCharacteristics = describeTransfer(transfer);
+        result.matrixCoefficients = describeMatrix(matrix);
+        result.colorSpace = `${result.colorPrimaries} / ${result.transferCharacteristics} (${result.matrixCoefficients})`;
+        if (transfer === 16) {
+          result.hdr10Detected = true;
+          result.hdrMetadata = result.dolbyVisionDetected
+            ? `HDR10 / SMPTE ST 2084 (PQ) + Dolby Vision (${result.dolbyVisionProfile})`
+            : 'HDR10 / SMPTE ST 2084 (PQ)';
+        } else if (transfer === 18) {
+          result.hdrMetadata = 'HLG / ARIB STD-B67';
+        }
       }
     } else if (type === 'clli' && bodyStart + 4 <= bodyEnd) {
       result.maxCllNits = view.getUint16(bodyStart, false);
       result.maxFallNits = view.getUint16(bodyStart + 2, false);
-      if (!result.hdrMetadata) result.hdrMetadata = 'HDR Static Content Light Level (clli)';
+      result.hdr10Detected = true;
+      if (!result.hdrMetadata) result.hdrMetadata = 'HDR10 Static Content Light Level (clli)';
     } else if (type === 'mdcv' && bodyStart + 24 <= bodyEnd) {
       const maxLumRaw = view.getUint32(bodyStart + 16, false);
+      const minLumRaw = view.getUint32(bodyStart + 20, false);
       const maxLumNits = Math.round(maxLumRaw / 10000);
+      const minLumNits = Number((minLumRaw / 10000).toFixed(4));
+      result.masteringDisplayLuminance = `${minLumNits}..${maxLumNits} nits`;
+      result.hdr10Detected = true;
       if (!result.maxCllNits && maxLumNits > 0) result.maxCllNits = maxLumNits;
       if (!result.hdrMetadata) result.hdrMetadata = `SMPTE ST 2086 Mastering Display (${maxLumNits} nits)`;
     } else if ((type === 'dvcC' || type === 'dvvC' || type === 'dvwC') && bodyStart + 4 <= bodyEnd) {
@@ -499,7 +642,7 @@ function parseIsobmffBoxes(view, start, end, result, context = {}, depth = 0) {
       const dvProfile = (b2 >>> 1) & 0x7f;
       const dvLevel = ((b2 & 0x01) << 5) | ((view.getUint8(bodyStart + 3) >>> 3) & 0x1f);
       result.dolbyVisionProfile = `Profile ${dvProfile} L${dvLevel} (v${dvMajor}.${dvMinor})`;
-      result.hdrMetadata = result.hdrMetadata
+      result.hdrMetadata = result.hdrMetadata && !result.hdrMetadata.includes('Dolby Vision')
         ? `${result.hdrMetadata} + Dolby Vision (${result.dolbyVisionProfile})`
         : `Dolby Vision (${result.dolbyVisionProfile})`;
     } else if (type === 'hvcC' && bodyStart + 22 <= bodyEnd) {
@@ -529,6 +672,49 @@ function parseIsobmffBoxes(view, start, end, result, context = {}, depth = 0) {
   }
 }
 
+function decodeRotationMatrix(aRaw, bRaw, cRaw, dRaw) {
+  const a = aRaw / 65536;
+  const b = bRaw / 65536;
+  const c = cRaw / 65536;
+  const d = dRaw / 65536;
+  if (Math.abs(a) < 0.01 && Math.abs(b) < 0.01 && Math.abs(c) < 0.01 && Math.abs(d) < 0.01) {
+    return null;
+  }
+  const rad = Math.atan2(b, a);
+  let deg = Math.round((rad * 180) / Math.PI);
+  if (deg < 0) deg += 360;
+  return deg === 360 ? 0 : deg;
+}
+
+function derivePixelFormat(bits, chroma) {
+  const sub = chroma === '4:2:2' ? 'yuv422p' : chroma === '4:4:4' ? 'yuv444p' : 'yuv420p';
+  return bits > 8 ? `${sub}${bits}le` : sub;
+}
+
+function describePrimaries(p) {
+  if (p === 1) return 'BT.709';
+  if (p === 5 || p === 6) return 'BT.601';
+  if (p === 9) return 'BT.2020';
+  if (p === 12) return 'Display P3';
+  return `Primaries(${p})`;
+}
+
+function describeTransfer(t) {
+  if (t === 1) return 'BT.709';
+  if (t === 13) return 'sRGB';
+  if (t === 16) return 'ST 2084 (PQ)';
+  if (t === 18) return 'HLG (ARIB STD-B67)';
+  return `Transfer(${t})`;
+}
+
+function describeMatrix(m) {
+  if (m === 1) return 'BT.709';
+  if (m === 6) return 'BT.601';
+  if (m === 9) return 'BT.2020 NCL';
+  if (m === 10) return 'BT.2020 CL';
+  return `Matrix(${m})`;
+}
+
 function parseHvccBox(view, bodyStart, bodyEnd, result) {
   if (bodyStart + 22 > bodyEnd) return;
   const profileByte = view.getUint8(bodyStart + 1);
@@ -544,6 +730,7 @@ function parseHvccBox(view, bodyStart, bodyEnd, result) {
   result.videoProfile = `${profileName} (${tierFlag} Tier L${(levelIdc / 30).toFixed(1)})`;
   result.bitDepth = bitDepthLuma;
   result.chromaSubsampling = chromaName;
+  result.pixelFormat = derivePixelFormat(bitDepthLuma, chromaName);
 }
 
 function parseAvccBox(view, bodyStart, bodyEnd, result) {
@@ -560,9 +747,12 @@ function parseAvccBox(view, bodyStart, bodyEnd, result) {
     244: 'High 4:4:4'
   };
   const name = profileMap[profileIdc] || `Profile ${profileIdc}`;
+  const bits = profileIdc === 110 ? 10 : 8;
+  const chroma = profileIdc === 122 ? '4:2:2' : profileIdc === 244 ? '4:4:4' : '4:2:0';
   result.videoProfile = `${name} L${(levelIdc / 10).toFixed(1)}`;
-  result.bitDepth = profileIdc === 110 ? 10 : 8;
-  result.chromaSubsampling = profileIdc === 122 ? '4:2:2' : profileIdc === 244 ? '4:4:4' : '4:2:0';
+  result.bitDepth = bits;
+  result.chromaSubsampling = chroma;
+  result.pixelFormat = derivePixelFormat(bits, chroma);
 }
 
 function parseAv1cBox(view, bodyStart, bodyEnd, result) {
@@ -574,9 +764,12 @@ function parseAv1cBox(view, bodyStart, bodyEnd, result) {
   const highBitDepth = (b2 & 0x40) !== 0;
   const twelveBit = (b2 & 0x20) !== 0;
   const profileName = seqProfile === 0 ? 'Main' : seqProfile === 1 ? 'High' : 'Professional';
+  const bits = twelveBit ? 12 : highBitDepth ? 10 : 8;
+  const chroma = seqProfile === 1 ? '4:4:4' : '4:2:0';
   result.videoProfile = `${profileName} (LevelIdx ${seqLevelIdx})`;
-  result.bitDepth = twelveBit ? 12 : highBitDepth ? 10 : 8;
-  result.chromaSubsampling = seqProfile === 1 ? '4:4:4' : '4:2:0';
+  result.bitDepth = bits;
+  result.chromaSubsampling = chroma;
+  result.pixelFormat = derivePixelFormat(bits, chroma);
 }
 
 function parseStsdEntries(view, start, end, result, context = {}, depth = 0) {
@@ -603,10 +796,13 @@ function parseStsdEntries(view, start, end, result, context = {}, depth = 0) {
       result.videoCodec = 'VP9';
     } else if (entryType === 'mp4a') {
       result.audioCodec = 'AAC';
+      result.audioPresent = true;
     } else if (entryType === 'Opus') {
       result.audioCodec = 'Opus';
+      result.audioPresent = true;
     } else if (entryType === 'ac-3' || entryType === 'ec-3') {
       result.audioCodec = entryType.toUpperCase();
+      result.audioPresent = true;
     }
 
     const isVideoEntry = ['avc1', 'avc3', 'hvc1', 'hev1', 'dvhe', 'dvh1', 'av01', 'vp09'].includes(entryType);
@@ -626,12 +822,6 @@ function parseStsdEntries(view, start, end, result, context = {}, depth = 0) {
   }
 }
 
-function describeColorNclx(primaries, transfer, matrix) {
-  const p = primaries === 9 ? 'BT.2020' : primaries === 1 ? 'BT.709' : primaries === 12 ? 'Display P3' : `P${primaries}`;
-  const t = transfer === 16 ? 'PQ (ST 2084)' : transfer === 18 ? 'HLG' : transfer === 1 ? 'BT.709' : `T${transfer}`;
-  return `${p} / ${t} (M${matrix})`;
-}
-
 function finalizeUnavailableFields(result) {
   const checks = [
     ['width', 'Resolution'],
@@ -639,7 +829,10 @@ function finalizeUnavailableFields(result) {
     ['videoBitrateBps', 'Video Bitrate'],
     ['audioBitrateBps', 'Audio Bitrate'],
     ['videoCodec', 'Video Codec'],
-    ['colorSpace', 'Color Space'],
+    ['pixelFormat', 'Pixel Format'],
+    ['colorPrimaries', 'Color Primaries'],
+    ['transferCharacteristics', 'Transfer Characteristics'],
+    ['matrixCoefficients', 'Matrix Coefficients'],
     ['hdrMetadata', 'HDR Metadata']
   ];
   result.unavailableFields = checks.filter(([key]) => result[key] == null).map(([, label]) => label);
@@ -661,7 +854,7 @@ export function evaluateTikTokReadiness(metadata) {
     checks.push({ id: 'container', ok: true, detail: `Container ${metadata.containerFormat} supports direct TikTok ingestion.` });
   } else {
     score -= 20;
-    checks.push({ id: 'container', ok: false, detail: `Container ${metadata.containerFormat || 'Unknown'} may force wrapper remuxing.` });
+    checks.push({ id: 'container', ok: false, detail: `Container ${metadata.containerFormat || 'Unknown'} may trigger wrapper remuxing.` });
   }
 
   const isH264OrHevc = metadata.videoCodec?.includes('H.264') || metadata.videoCodec?.includes('HEVC');
@@ -672,11 +865,18 @@ export function evaluateTikTokReadiness(metadata) {
     checks.push({ id: 'codec', ok: false, detail: `${metadata.videoCodec || 'Unknown codec'} typically triggers aggressive re-encoding.` });
   }
 
-  if (metadata.fileSizeBytes <= TIKTOK_GUIDELINES.maxRecommendedFileBytes) {
-    checks.push({ id: 'size', ok: true, detail: `File size ${formatBytes(metadata.fileSizeBytes)} is within 4 GB limit.` });
+  if (metadata.fileSizeBytes <= TIKTOK_GUIDELINES.maxContentPostingApiBytes) {
+    checks.push({ id: 'size', ok: true, detail: `File size ${formatBytes(metadata.fileSizeBytes)} is within TikTok's documented 4 GB API limit.` });
+  } else if (metadata.fileSizeBytes <= TIKTOK_GUIDELINES.largeFileArchitectureTargetBytes) {
+    score -= 25;
+    checks.push({
+      id: 'size',
+      ok: false,
+      detail: `File size ${formatBytes(metadata.fileSizeBytes)} exceeds TikTok's documented 4 GB cap (streaming target allows up to 20 GB locally; upload acceptance above 4 GB is UNVERIFIED).`
+    });
   } else {
     score -= 40;
-    checks.push({ id: 'size', ok: false, detail: `File size ${formatBytes(metadata.fileSizeBytes)} exceeds 4 GB upload limit.` });
+    checks.push({ id: 'size', ok: false, detail: `File size ${formatBytes(metadata.fileSizeBytes)} exceeds 20 GB architecture target and 4 GB TikTok cap.` });
   }
 
   if (metadata.width && metadata.height) {
@@ -703,14 +903,14 @@ export function evaluateTikTokReadiness(metadata) {
   const vBps = metadata.videoBitrateBps ?? metadata.estimatedContainerBitrateBps;
   if (vBps && vBps > 120_000_000) {
     score -= 10;
-    checks.push({ id: 'bitrate', ok: false, detail: `Very high bitrate (${(vBps / 1e6).toFixed(1)} Mbps) increases server compression delta.` });
+    checks.push({ id: 'bitrate', ok: false, detail: `Measured bitrate ${(vBps / 1e6).toFixed(1)} Mbps is very high and may increase server compression delta.` });
   } else if (vBps) {
     checks.push({ id: 'bitrate', ok: true, detail: `Measured bitrate ${(vBps / 1e6).toFixed(2)} Mbps is ready for transfer.` });
   }
 
   return {
     score: Math.max(0, Math.min(100, score)),
-    tier: score >= 85 ? 'Optimal Upload Ready' : score >= 60 ? 'Compatible (Watch Notes)' : 'High Re-Encode Risk',
+    tier: score >= 85 ? 'Optimal Upload Ready' : score >= 60 ? 'Compatible (Watch Notes)' : 'High Re-Encode / Limit Risk',
     checks
   };
 }
@@ -719,14 +919,20 @@ export function buildDiagnostics(metadata, settings = DEFAULT_SETTINGS) {
   const diagnostics = [];
 
   if (!metadata) {
-    return [{ level: 'info', code: 'NO_FILE', message: 'Select an original video file to run diagnostics.' }];
+    return [{ level: 'info', code: 'NO_FILE', message: 'Select an original video file to inspect container boxes, color tags, and integrity.' }];
   }
 
-  if (metadata.fileSizeBytes > TIKTOK_GUIDELINES.maxRecommendedFileBytes) {
+  if (metadata.fileSizeBytes > TIKTOK_GUIDELINES.largeFileArchitectureTargetBytes) {
     diagnostics.push({
       level: 'error',
-      code: 'FILE_TOO_LARGE',
-      message: `File size (${formatBytes(metadata.fileSizeBytes)}) exceeds 4 GB upload limit.`
+      code: 'FILE_SIZE_LIMIT',
+      message: `File size (${formatBytes(metadata.fileSizeBytes)}) exceeds the 20 GB local streaming target and TikTok's 4 GB limit.`
+    });
+  } else if (metadata.fileSizeBytes > TIKTOK_GUIDELINES.maxContentPostingApiBytes) {
+    diagnostics.push({
+      level: 'warning',
+      code: 'FILE_SIZE_LIMIT',
+      message: `File (${formatBytes(metadata.fileSizeBytes)}) is above TikTok's documented 4 GB API cap. Streaming inspection works up to 20 GB, but TikTok upload acceptance is UNVERIFIED.`
     });
   }
 
@@ -742,11 +948,19 @@ export function buildDiagnostics(metadata, settings = DEFAULT_SETTINGS) {
     diagnostics.push({
       level: 'warning',
       code: 'HIGH_FPS_NOTICE',
-      message: `Source is ${metadata.fps} FPS. Local original bytes will be preserved during transfer, though TikTok server-side transcoding typically normalizes published feeds to 30/60 FPS.`
+      message: `Source is ${metadata.fps} FPS. Local original bytes are preserved during transfer; TikTok server-side transcoding typically normalizes published feeds to 30/60 FPS.`
     });
   }
 
-  if (metadata.bitDepth === 10 || metadata.hdrMetadata || metadata.dolbyVisionDetected) {
+  if (metadata.isVfr) {
+    diagnostics.push({
+      level: 'warning',
+      code: 'VFR_STREAM_DETECTED',
+      message: 'Variable Frame Rate (VFR) sample deltas detected in stts box; Mode 1 keeps original timestamps, whereas transcoding forces CFR.'
+    });
+  }
+
+  if (metadata.bitDepth === 10 || metadata.hdr10Detected || metadata.hdrMetadata || metadata.dolbyVisionDetected) {
     diagnostics.push({
       level: 'info',
       code: 'HDR_METADATA_PRESENT',
@@ -758,7 +972,7 @@ export function buildDiagnostics(metadata, settings = DEFAULT_SETTINGS) {
     diagnostics.push({
       level: 'warning',
       code: 'LONG_GOP_INTERVAL',
-      message: `Average GOP length is ${metadata.avgGopFrames} frames (${metadata.keyframeCount} keyframes). Shorter 1-2s GOPs seek cleaner on TikTok.`
+      message: `Average GOP length is ${metadata.avgGopFrames} frames (${metadata.keyframeCount} keyframes). Shorter 1-2s GOPs seek cleaner.`
     });
   }
 
@@ -766,7 +980,7 @@ export function buildDiagnostics(metadata, settings = DEFAULT_SETTINGS) {
     diagnostics.push({
       level: 'ok',
       code: 'IMMUTABLE_SOURCE_LOCKED',
-      message: 'Original source bytes are locked immutable; local browser recompression is disabled.'
+      message: 'Mode 1 Original Preservation active: source bytes are read-only via File.slice().'
     });
   }
 
@@ -778,7 +992,7 @@ export function planSequentialChunks(totalBytes, preferredChunkBytes = TIKTOK_GU
     throw new Error('File size must be greater than 0 bytes.');
   }
 
-  const chunkSize =
+  let chunkSize =
     totalBytes <= TIKTOK_GUIDELINES.maxChunkSizeBytes
       ? totalBytes
       : Math.min(
@@ -786,18 +1000,27 @@ export function planSequentialChunks(totalBytes, preferredChunkBytes = TIKTOK_GU
           Math.max(TIKTOK_GUIDELINES.minChunkSizeBytes, preferredChunkBytes)
         );
 
+  // Enforce TikTok's <= 1000 chunk limit cleanly for multi-GB files by raising chunkSize up to 64 MB if needed
+  const estimatedCount = Math.ceil(totalBytes / chunkSize);
+  if (estimatedCount > TIKTOK_GUIDELINES.maxChunkCount) {
+    chunkSize = Math.min(
+      TIKTOK_GUIDELINES.maxChunkSizeBytes,
+      Math.ceil(totalBytes / TIKTOK_GUIDELINES.maxChunkCount)
+    );
+  }
+
   const chunks = [];
   let offset = 0;
   let index = 0;
 
   while (offset < totalBytes) {
     const remaining = totalBytes - offset;
-    const currentSize =
-      remaining < TIKTOK_GUIDELINES.minChunkSizeBytes && chunks.length > 0 && chunks[chunks.length - 1].length + remaining <= TIKTOK_GUIDELINES.maxChunkSizeBytes
-        ? null
-        : Math.min(chunkSize, remaining);
+    const absorbIntoPrevious =
+      remaining < TIKTOK_GUIDELINES.minChunkSizeBytes &&
+      chunks.length > 0 &&
+      chunks[chunks.length - 1].length + remaining <= TIKTOK_GUIDELINES.finalChunkMaxBytes;
 
-    if (currentSize === null) {
+    if (absorbIntoPrevious) {
       const prev = chunks[chunks.length - 1];
       prev.end = totalBytes - 1;
       prev.length = prev.end - prev.start + 1;
@@ -806,6 +1029,7 @@ export function planSequentialChunks(totalBytes, preferredChunkBytes = TIKTOK_GU
       break;
     }
 
+    const currentSize = Math.min(chunkSize, remaining);
     const start = offset;
     const end = offset + currentSize - 1;
     chunks.push({
@@ -824,12 +1048,15 @@ export function planSequentialChunks(totalBytes, preferredChunkBytes = TIKTOK_GU
     totalBytes,
     chunkCount: chunks.length,
     chunkSizeBytes: chunkSize,
+    exceedsMaxChunkCount: chunks.length > TIKTOK_GUIDELINES.maxChunkCount,
     chunks
   };
 }
 
 /**
  * Verifies Content-Range & Content-Length invariants and executes resumable sequential chunk uploads.
+ * Handles 201, 206, 308, 416 (Range resync), 403/410 (expired URL), and 5xx retries.
+ * Never exposes full signed upload URLs in returned errors or logs.
  */
 export async function executeChunkedUpload({
   file,
@@ -850,18 +1077,19 @@ export async function executeChunkedUpload({
     throw new Error('Fetch implementation unavailable.');
   }
 
+  const safeEndpointLabel = sanitizeUrlForLogs(uploadUrl);
   const plan = planSequentialChunks(file.size, chunkSizeBytes);
-  let uploadedBytes = plan.chunks
-    .slice(0, Math.max(0, startChunkIndex))
-    .reduce((sum, c) => sum + c.contentLength, 0);
+  let i = Math.max(0, startChunkIndex);
+  let uploadedBytes = plan.chunks.slice(0, i).reduce((sum, c) => sum + c.contentLength, 0);
   const startedAt = Date.now();
   const ledger = [];
 
-  for (let i = Math.max(0, startChunkIndex); i < plan.chunks.length; i++) {
+  while (i < plan.chunks.length) {
     const chunk = plan.chunks[i];
     if (signal?.aborted) {
       const abortErr = new Error(`Upload paused at chunk ${chunk.index + 1}/${plan.chunkCount}.`);
       abortErr.resumeFromChunkIndex = chunk.index;
+      abortErr.errorCode = 'UPLOAD_INTERRUPTED';
       throw abortErr;
     }
 
@@ -874,6 +1102,7 @@ export async function executeChunkedUpload({
     let delivered = false;
     let lastErr = null;
     let finalStatus = null;
+    let resyncedNextIndex = null;
     const chunkStartMs = Date.now();
 
     while (attempt <= maxRetries && !delivered) {
@@ -891,7 +1120,32 @@ export async function executeChunkedUpload({
 
         finalStatus = res.status;
         if (res.status === 401 || res.status === 403 || res.status === 410) {
-          throw new Error(`Upload URL expired or rejected (HTTP ${res.status}). Re-initialize upload session.`);
+          const expErr = new Error(`Upload URL expired or rejected (HTTP ${res.status} on ${safeEndpointLabel}). Re-initialize upload session.`);
+          expErr.errorCode = 'TIKTOK_UPLOAD_REJECTED';
+          throw expErr;
+        }
+        if (res.status === 416) {
+          const serverRange = res.headers?.get?.('Range') || res.headers?.get?.('range') || '';
+          const match = serverRange.match(/bytes=0-(\d+)/i);
+          if (match) {
+            const ackEnd = Number(match[1]);
+            if (ackEnd >= plan.totalBytes - 1) {
+              resyncedNextIndex = plan.chunks.length;
+              uploadedBytes = plan.totalBytes;
+              delivered = true;
+              break;
+            }
+            const nextIdx = plan.chunks.findIndex((c) => c.start > ackEnd);
+            if (nextIdx > i) {
+              resyncedNextIndex = nextIdx;
+              uploadedBytes = ackEnd + 1;
+              delivered = true;
+              break;
+            }
+          }
+          const rangeErr = new Error(`Server rejected Content-Range (HTTP 416) for chunk ${chunk.index}.`);
+          rangeErr.errorCode = 'TIKTOK_UPLOAD_REJECTED';
+          throw rangeErr;
         }
         if (!res.ok && res.status !== 206 && res.status !== 308) {
           throw new Error(`Chunk ${chunk.index} failed with HTTP ${res.status}.`);
@@ -900,8 +1154,9 @@ export async function executeChunkedUpload({
         delivered = true;
       } catch (err) {
         lastErr = err;
-        if (err.message?.includes('expired') || signal?.aborted || attempt === maxRetries) {
+        if (err.errorCode === 'TIKTOK_UPLOAD_REJECTED' || signal?.aborted || attempt === maxRetries) {
           err.resumeFromChunkIndex = chunk.index;
+          if (!err.errorCode) err.errorCode = err.name === 'TypeError' ? 'NETWORK_ERROR' : 'UPLOAD_INTERRUPTED';
           throw err;
         }
         attempt += 1;
@@ -910,6 +1165,11 @@ export async function executeChunkedUpload({
     }
 
     if (!delivered && lastErr) throw lastErr;
+
+    if (resyncedNextIndex !== null) {
+      i = resyncedNextIndex;
+      continue;
+    }
 
     uploadedBytes += chunk.contentLength;
     const chunkDurationMs = Date.now() - chunkStartMs;
@@ -933,10 +1193,12 @@ export async function executeChunkedUpload({
       percent: Math.round((uploadedBytes / plan.totalBytes) * 100),
       bytesPerSecond: Math.round(uploadedBytes / elapsedSec)
     });
+    i += 1;
   }
 
   return {
     completed: true,
+    endpointSummary: safeEndpointLabel,
     uploadedBytes,
     totalBytes: plan.totalBytes,
     chunkCount: plan.chunkCount,

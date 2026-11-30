@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TMX TikTok HQ Bridge</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body data-theme="obsidian-violet">
+  <div class="ambient-glow" id="ambientGlow"></div>
+  <div class="app-shell">
+    <header class="glass-header">
+      <div class="brand-row">
+        <div class="brand-badge" aria-hidden="true">TMX</div>
+        <div class="brand-copy">
+          <h1>TMX TikTok HQ Bridge</h1>
+          <p class="subtitle" id="headerSubtitle">Lemur &amp; MV3 Companion • Immutable Upload Prep</p>
+        </div>
+        <span class="status-pill" id="connectionPill">READY</span>
+      </div>
+      <nav class="tab-bar" role="tablist" aria-label="Bridge sections">
+        <button class="tab-btn active" data-tab="dashboard" role="tab" aria-selected="true">Dashboard</button>
+        <button class="tab-btn" data-tab="inspector" role="tab" aria-selected="false">Inspector</button>
+        <button class="tab-btn" data-tab="upload" role="tab" aria-selected="false">Process</button>
+        <button class="tab-btn" data-tab="diagnostics" role="tab" aria-selected="false">Diagnostics</button>
+      </nav>
+    </header>
+
+    <main class="tab-content">
+      <!-- TAB 1: DASHBOARD -->
+      <section class="panel active" id="panel-dashboard">
+        <div class="glass-card">
+          <div class="card-head-row">
+            <h2>Bridge Telemetry</h2>
+            <span class="score-pill" id="readinessPill">Score: —</span>
+          </div>
+          <div class="kv-grid">
+            <div class="kv-item"><span>Browser Target</span><strong id="dashBrowserEnv">Probing...</strong></div>
+            <div class="kv-item"><span>TikTok Studio Route</span><strong id="dashTikTokPage">Scanning tab...</strong></div>
+            <div class="kv-item"><span>Viewport / UA Mode</span><strong id="dashDesktopMode">Checking UA...</strong></div>
+            <div class="kv-item"><span>Active Mode</span><strong id="dashActiveMode">Mode 1 (Original)</strong></div>
+            <div class="kv-item"><span>Selected File</span><strong id="dashSelectedFile">None</strong></div>
+            <div class="kv-item"><span>Byte Integrity</span><strong id="dashIntegrity">Unverified</strong></div>
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn-primary" id="btnQuickPick">Select Video</button>
+            <button type="button" class="btn-secondary" id="btnOpenStudio">Open TikTok Studio</button>
+            <button type="button" class="btn-secondary" id="btnRescanTab">Re-Scan Tab</button>
+            <button type="button" class="btn-secondary" id="btnInspectPublished">Inspect Page Video</button>
+          </div>
+          <ul class="diag-list compact-list" id="readinessChecklist"></ul>
+        </div>
+
+        <div class="glass-card">
+          <h2>4-Stage Quality Comparison (A → D)</h2>
+          <div class="table-wrap">
+            <table class="compare-table" id="comparisonTable">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th>A. Original</th>
+                  <th>B. Prepared</th>
+                  <th>C. Sent</th>
+                  <th>D. Published</th>
+                </tr>
+              </thead>
+              <tbody id="comparisonBody">
+                <tr><td colspan="5" class="muted">Select a video file to populate Stage A–C telemetry.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="hint" id="publishedTelemetryNote">Stage D measures real &lt;video&gt; element dimensions and playback telemetry on TikTok tabs.</p>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-head-row">
+            <h2>Live Activity Feed</h2>
+            <button type="button" class="btn-mini" id="btnOpenDiagFromDash">Full Diagnostics</button>
+          </div>
+          <ul class="activity-list" id="dashActivityList">
+            <li class="muted">No activity recorded yet.</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- TAB 2: DEEP INSPECTOR -->
+      <section class="panel" id="panel-inspector">
+        <div class="glass-card">
+          <h2>Deep Video, Color, Rotation &amp; Audio Inspector</h2>
+          <p class="hint">Parses ISOBMFF (ftyp, mvhd, tkhd, stts, stss, stsd, hvcC, avcC, av1C, dvcC, colr, clli, mdcv, btrt) and EBML headers via bounded File.slice(). Missing tags stay marked Unavailable.</p>
+          <div class="kv-grid" id="inspectorGrid">
+            <div class="kv-item"><span>File Name</span><strong id="inspFileName">—</strong></div>
+            <div class="kv-item"><span>File Size</span><strong id="inspSize">—</strong></div>
+            <div class="kv-item"><span>Container / Brand</span><strong id="inspContainer">—</strong></div>
+            <div class="kv-item"><span>MIME Type</span><strong id="inspMime">—</strong></div>
+            <div class="kv-item"><span>Resolution &amp; Aspect</span><strong id="inspResolution">—</strong></div>
+            <div class="kv-item"><span>Rotation (tkhd)</span><strong id="inspRotation">—</strong></div>
+            <div class="kv-item"><span>Frame Rate / VFR / GOP</span><strong id="inspFps">—</strong></div>
+            <div class="kv-item"><span>Duration</span><strong id="inspDuration">—</strong></div>
+            <div class="kv-item"><span>Video Codec</span><strong id="inspVideoCodec">—</strong></div>
+            <div class="kv-item"><span>Profile / Bit Depth</span><strong id="inspProfile">—</strong></div>
+            <div class="kv-item"><span>Pixel Format</span><strong id="inspPixelFormat">—</strong></div>
+            <div class="kv-item"><span>Bitrate (V / A)</span><strong id="inspVideoBitrate">—</strong></div>
+            <div class="kv-item"><span>Color Primaries</span><strong id="inspColorPrimaries">—</strong></div>
+            <div class="kv-item"><span>Transfer / Matrix</span><strong id="inspTransferMatrix">—</strong></div>
+            <div class="kv-item"><span>HDR / Dolby Vision</span><strong id="inspHdr">—</strong></div>
+            <div class="kv-item"><span>MaxCLL / MaxFALL / ST.2086</span><strong id="inspClli">—</strong></div>
+            <div class="kv-item"><span>Audio Stream</span><strong id="inspAudioCodec">—</strong></div>
+            <div class="kv-item"><span>Original vs Processed</span><strong id="inspSizeDelta">—</strong></div>
+          </div>
+
+          <div class="hash-box">
+            <span>Immutable SHA-256 Digest (Full Streaming Verification)</span>
+            <code id="inspSha256">Not computed yet</code>
+          </div>
+
+          <details class="atom-details">
+            <summary>Container Atom Tree, Processing History &amp; 64-Byte Hex</summary>
+            <pre class="atom-pre" id="inspHistoryPre">No processing history yet.</pre>
+            <pre class="atom-pre" id="inspAtomTree">No file inspected yet.</pre>
+            <pre class="atom-pre" id="inspHexDump"></pre>
+          </details>
+        </div>
+
+        <div class="glass-card">
+          <h2>Compatibility Diagnostics</h2>
+          <ul class="diag-list" id="diagnosticsList">
+            <li class="diag-info">Select an original video to evaluate container, codec, VFR/FPS, HDR, and 20 GB / 4 GB size feasibility.</li>
+          </ul>
+        </div>
+
+        <div class="glass-card">
+          <h2>Verify Android Handoff Manifest (tmx-handoff-v2)</h2>
+          <textarea id="handoffJsonInput" class="glass-input" rows="3" placeholder='{"bridgeProtocol":"tmx-handoff-v2", ...}'></textarea>
+          <div class="action-row">
+            <button type="button" class="btn-secondary" id="btnVerifyHandoff">Verify Android Manifest</button>
+          </div>
+          <p class="status-log" id="handoffVerifyResult">Awaiting Android handoff JSON.</p>
+        </div>
+      </section>
+
+      <!-- TAB 3: PROCESS & UPLOAD -->
+      <section class="panel" id="panel-upload">
+        <div class="glass-card">
+          <h2>Media Selection &amp; 20 GB Feasibility</h2>
+          <input type="file" id="videoFileInput" accept="video/*,.mp4,.mov,.mkv,.webm" hidden />
+          <div class="drop-zone" id="dropZone" role="button" tabindex="0">
+            <div class="pulse-ring"></div>
+            <strong id="uploadFileName">Tap to choose original video file</strong>
+            <span id="uploadFileMeta">Streams via 4 MB File.slice() windows • Safe up to 20 GB locally</span>
+          </div>
+          <div class="banner-note" id="largeFileBanner">
+            Local inspection &amp; chunked streaming support up to 20 GB in 4 MB RAM windows. TikTok Content Posting API documents a 4 GB limit; web acceptance above 4 GB is UNVERIFIED.
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-head-row">
+            <h2>Processing Modes (1–4) &amp; Local FFmpeg</h2>
+            <span class="score-pill" id="ffmpegStatusPill">Probing...</span>
+          </div>
+          <label class="field-label" for="processingModeSelect">Active Processing Mode</label>
+          <select id="processingModeSelect" class="glass-input">
+            <option value="original_preservation">Mode 1: Original Preservation (Zero Transcode)</option>
+            <option value="high_quality_sdr">Mode 2: High Quality SDR (BT.709 H.264 16M)</option>
+            <option value="hdr10">Mode 3: Genuine HDR10 (10-bit HEVC BT.2020 PQ)</option>
+            <option value="custom">Mode 4: Custom Local FFmpeg (incl. 120 FPS)</option>
+          </select>
+          <p class="hint" id="modeDescriptionNote">Mode 1 preserves 100% original bytes, HDR tags, rotation, and FPS.</p>
+
+          <div class="custom-grid hidden" id="customFfmpegControls">
+            <div class="kv-item">
+              <span>Resolution</span>
+              <select id="customResolution" class="glass-input compact-select">
+                <option value="source">Keep Source</option>
+                <option value="1080x1920">1080x1920 (9:16)</option>
+                <option value="1920x1080">1920x1080 (16:9)</option>
+                <option value="2160x3840">2160x3840 (4K)</option>
+              </select>
+            </div>
+            <div class="kv-item">
+              <span>Target FPS (Filter)</span>
+              <select id="customFps" class="glass-input compact-select">
+                <option value="24">24 FPS</option>
+                <option value="30">30 FPS</option>
+                <option value="60" selected>60 FPS</option>
+                <option value="120">120 FPS (minterpolate)</option>
+              </select>
+            </div>
+            <div class="kv-item">
+              <span>Target Bitrate</span>
+              <select id="customBitrateMbps" class="glass-input compact-select">
+                <option value="8">8 Mbps</option>
+                <option value="16">16 Mbps</option>
+                <option value="18" selected>18 Mbps</option>
+                <option value="30">30 Mbps (High)</option>
+              </select>
+            </div>
+            <div class="kv-item">
+              <span>Video Codec</span>
+              <select id="customCodec" class="glass-input compact-select">
+                <option value="h264">H.264 (libx264)</option>
+                <option value="hevc">H.265 / HEVC</option>
+                <option value="av1">AV1</option>
+              </select>
+            </div>
+            <div class="kv-item">
+              <span>Audio Bitrate</span>
+              <select id="customAudioKbps" class="glass-input compact-select">
+                <option value="128">128 kbps</option>
+                <option value="192" selected>192 kbps</option>
+                <option value="320">320 kbps</option>
+              </select>
+            </div>
+            <div class="kv-item">
+              <span>Container</span>
+              <select id="customContainer" class="glass-input compact-select">
+                <option value="mp4" selected>MP4 (+faststart)</option>
+                <option value="mov">MOV</option>
+                <option value="webm">WebM</option>
+              </select>
+            </div>
+          </div>
+
+          <pre class="atom-pre" id="ffmpegCliPreview"># Mode 1: Original Preservation active.</pre>
+          <div class="action-row">
+            <button type="button" class="btn-secondary" id="btnValidateProcessing">Prepare / Validate Mode</button>
+            <button type="button" class="btn-secondary hidden" id="btnFallbackMode1">Fallback to Mode 1</button>
+          </div>
+          <p class="status-log" id="processingStatusLog">Local FFmpeg probe checks vendor/ffmpeg/ only (zero remote CDN scripts).</p>
+        </div>
+
+        <div class="glass-card">
+          <h2>Sequential Chunked Upload &amp; Resume</h2>
+          <div class="kv-grid">
+            <div class="kv-item">
+              <span>Chunk Size (5–64 MB)</span>
+              <select id="uploadChunkSizeMb" class="glass-input compact-select">
+                <option value="5">5 MB (Min)</option>
+                <option value="10" selected>10 MB (Default)</option>
+                <option value="16">16 MB</option>
+                <option value="32">32 MB</option>
+                <option value="64">64 MB (Max)</option>
+              </select>
+            </div>
+            <div class="kv-item">
+              <span>Chunk Plan Summary</span>
+              <strong id="uploadPlanSummary">Select a file first</strong>
+            </div>
+          </div>
+
+          <label class="field-label" for="uploadEndpointInput" style="margin-top: 8px;">
+            Optional TikTok Content Posting API Upload URL (HTTPS)
+          </label>
+          <input
+            type="url"
+            id="uploadEndpointInput"
+            class="glass-input"
+            placeholder="https://open-upload.tiktokapis.com/... (redacted in logs)"
+          />
+
+          <div class="progress-wrap">
+            <div class="progress-bar"><div class="progress-fill" id="uploadProgressFill"></div></div>
+            <div class="progress-stats">
+              <span id="uploadPct">0%</span>
+              <span id="uploadSpeed">0.00 MB/s</span>
+              <span id="uploadBytes">0 B / 0 B</span>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button type="button" class="btn-primary" id="btnVerifyChunkPlan">Verify Chunks</button>
+            <button type="button" class="btn-secondary" id="btnStartChunkUpload">Run Transfer</button>
+            <button type="button" class="btn-danger" id="btnCancelUpload" disabled>Pause</button>
+          </div>
+          <p class="status-log" id="uploadStatusLog">Ready. Attach directly via page HUD on /tiktokstudio/upload or run official Content Posting API transfer above.</p>
+
+          <details class="atom-details" id="chunkLedgerDetails">
+            <summary>Per-Chunk HTTP Ledger</summary>
+            <div class="table-wrap">
+              <table class="compare-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Content-Range</th>
+                    <th>Status</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody id="chunkLedgerBody">
+                  <tr><td colspan="4" class="muted">No chunks transferred yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- TAB 4: DIAGNOSTICS & PRIVACY SETTINGS -->
+      <section class="panel" id="panel-diagnostics">
+        <div class="glass-card">
+          <div class="card-head-row">
+            <h2>Browser &amp; Lemur Compatibility</h2>
+            <button type="button" class="btn-mini" id="btnOpenFullDiagnostics">Open Full View</button>
+          </div>
+          <div class="kv-grid">
+            <div class="kv-item"><span>Detected Browser</span><strong id="diagBrowserName">—</strong></div>
+            <div class="kv-item"><span>Manifest / SW Mode</span><strong id="diagBgMode">—</strong></div>
+            <div class="kv-item"><span>DataTransfer Attach</span><strong id="diagDataTransfer">—</strong></div>
+            <div class="kv-item"><span>File.slice / SHA-256</span><strong id="diagSliceCrypto">—</strong></div>
+            <div class="kv-item"><span>WASM / SharedArrayBuf</span><strong id="diagWasmSab">—</strong></div>
+            <div class="kv-item"><span>Origin Free Quota</span><strong id="diagStorageQuota">—</strong></div>
+          </div>
+          <ul class="diag-list compact-list" id="compatLimitationsList"></ul>
+        </div>
+
+        <div class="glass-card">
+          <h2>Structured Error Ledger (Redacted)</h2>
+          <ul class="diag-list" id="structuredErrorList">
+            <li class="diag-ok">No recorded runtime errors.</li>
+          </ul>
+        </div>
+
+        <div class="glass-card">
+          <h2>Preservation, Privacy &amp; UI Settings</h2>
+          <label class="toggle-row">
+            <span>Automatic quality inspection</span>
+            <input type="checkbox" id="setAutoInspect" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Preserve original upload bytes (immutable lock)</span>
+            <input type="checkbox" id="setPreserveBytes" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Disable unnecessary local recompression</span>
+            <input type="checkbox" id="setDisableRecompress" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Warn before converting unsupported media</span>
+            <input type="checkbox" id="setWarnConversion" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Enable detailed diagnostics</span>
+            <input type="checkbox" id="setDetailedDiag" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Show TikTok Studio (/tiktokstudio/upload) Liquid Glass HUD</span>
+            <input type="checkbox" id="setShowPageHud" checked />
+          </label>
+          <div class="theme-row">
+            <span>Liquid Glass Theme</span>
+            <select id="setThemeAccent" class="glass-input">
+              <option value="obsidian-violet">Obsidian Violet</option>
+              <option value="midnight-plum">Midnight Plum</option>
+              <option value="neon-amethyst">Neon Amethyst</option>
+            </select>
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn-secondary" id="btnCopyReport">Copy Redacted Report</button>
+            <button type="button" class="btn-secondary" id="btnExportReport">Export JSON</button>
+            <button type="button" class="btn-danger" id="btnClearData">Clear Local Data</button>
+          </div>
+          <p class="status-log" id="diagActionFeedback">All processing runs 100% locally. No external analytics or uploads of private tokens.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+/* TMX TikTok HQ Bridge — Black & Purple Liquid Glass Studio Theme
+ * Strictly scoped via html[data-tmx-theme="active"] so it ONLY activates on /tiktokstudio/upload
+ * and cleanly reverts when navigating anywhere else on tiktok.com.
+ */
+
+html[data-tmx-theme="active"],
+html[data-tmx-theme="active"] body {
+  background-color: #06030d !important;
+  background-image:
+    radial-gradient(circle at 14% 8%, rgba(168, 85, 247, 0.16), transparent 44%),
+    radial-gradient(circle at 88% 85%, rgba(109, 40, 217, 0.14), transparent 48%) !important;
+  color-scheme: dark !important;
+}
+
+/* Upload card & dropzone liquid-glass accent (non-destructive: never hides controls or breaks layout) */
+html[data-tmx-theme="active"] [data-e2e="upload_card"],
+html[data-tmx-theme="active"] [data-e2e="upload-card"],
+html[data-tmx-theme="active"] [class*="upload-card"],
+html[data-tmx-theme="active"] [class*="UploadCard"],
+html[data-tmx-theme="active"] [class*="upload-container"],
+html[data-tmx-theme="active"] [class*="UploadContainer"],
+html[data-tmx-theme="active"] [class*="dropzone"] {
+  background: rgba(18, 9, 34, 0.72) !important;
+  backdrop-filter: blur(18px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(140%) !important;
+  border: 1px solid rgba(192, 132, 252, 0.34) !important;
+  border-radius: 18px !important;
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+}
+
+html[data-tmx-theme="active"] [class*="upload-card"]:hover,
+html[data-tmx-theme="active"] [class*="dropzone"]:hover {
+  border-color: rgba(216, 180, 254, 0.62) !important;
+  box-shadow:
+    0 14px 38px rgba(88, 28, 135, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+}
+
+/* Touch-friendly subtle glass styling on upload action buttons without altering click bounds */
+html[data-tmx-theme="active"] [data-e2e*="upload"] button,
+html[data-tmx-theme="active"] [class*="upload"] button[class*="primary"] {
+  border-radius: 12px !important;
+  box-shadow: 0 4px 18px rgba(139, 92, 246, 0.28) !important;
+}
+
+@media (max-width: 600px) {
+  html[data-tmx-theme="active"] [class*="upload-card"],
+  html[data-tmx-theme="active"] [class*="dropzone"] {
+    border-radius: 14px !important;
+  }
+}

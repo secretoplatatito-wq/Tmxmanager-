@@ -27,27 +27,13 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Run Firefox Extension unit & integrity tests
-        run: node --test firefox-extension/tests/extension.test.mjs
+      - name: Build multi-target MV3 extensions & sync assets
+        run: node extension/build.mjs
 
-      - name: Package TMX TikTok HQ Bridge (.xpi and .zip)
+      - name: Run Extension & Firefox unit/integrity tests
         run: |
-          python3 - <<'PY'
-          import os, zipfile
-          ext_dir = "firefox-extension"
-          assets_dir = "app/src/main/assets"
-          os.makedirs(assets_dir, exist_ok=True)
-          for out_name in ("tmx-tiktok-hq-bridge.xpi", "tmx-tiktok-hq-bridge.zip"):
-              out_path = os.path.join(assets_dir, out_name)
-              with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                  for root, _, files in os.walk(ext_dir):
-                      if "tests" in root.split(os.sep):
-                          continue
-                      for f in sorted(files):
-                          full = os.path.join(root, f)
-                          rel = os.path.relpath(full, ext_dir)
-                          zf.write(full, rel)
-          PY
+          node --test extension/tests/extension.test.mjs
+          node --test firefox-extension/tests/extension.test.mjs
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -167,7 +153,9 @@ jobs:
           fi
           cp app/src/main/assets/tmx-tiktok-hq-bridge.xpi dist/tmx-tiktok-hq-bridge.xpi
           cp app/src/main/assets/tmx-tiktok-hq-bridge.zip dist/tmx-tiktok-hq-bridge.zip
-          (cd dist && sha256sum * > SHA256SUMS.txt)
+          cp app/src/main/assets/tmx-tiktok-hq-bridge-lemur.zip dist/tmx-tiktok-hq-bridge-lemur.zip
+          cp app/src/main/assets/tmx-tiktok-hq-bridge-lemur.crx dist/tmx-tiktok-hq-bridge-lemur.crx
+          (cd dist && sha256sum *.apk *.aab *.xpi *.zip *.crx 2>/dev/null > SHA256SUMS.txt || sha256sum * > SHA256SUMS.txt)
           ls -lh dist/
           cat dist/SHA256SUMS.txt
 
