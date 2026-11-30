@@ -155,7 +155,7 @@ jobs:
           cp app/src/main/assets/tmx-tiktok-hq-bridge.zip dist/tmx-tiktok-hq-bridge.zip
           cp app/src/main/assets/tmx-tiktok-hq-bridge-lemur.zip dist/tmx-tiktok-hq-bridge-lemur.zip
           cp app/src/main/assets/tmx-tiktok-hq-bridge-lemur.crx dist/tmx-tiktok-hq-bridge-lemur.crx
-          (cd dist && sha256sum *.apk *.aab *.xpi *.zip *.crx 2>/dev/null > SHA256SUMS.txt || sha256sum * > SHA256SUMS.txt)
+          (cd dist && find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt)
           ls -lh dist/
           cat dist/SHA256SUMS.txt
 
@@ -163,14 +163,26 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: tmxmanager-beta-outputs
-          path: dist/*
+          path: |
+            dist/*.apk
+            dist/*.aab
+            dist/*.xpi
+            dist/*.zip
+            dist/*.crx
+            dist/SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Attach APK & Extension to Triggered Tag / GitHub Release
         if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/*
+          files: |
+            dist/*.apk
+            dist/*.aab
+            dist/*.xpi
+            dist/*.zip
+            dist/*.crx
+            dist/SHA256SUMS.txt
           overwrite_files: true
           generate_release_notes: true
 
@@ -186,7 +198,13 @@ jobs:
           name: TMXManager Beta (Latest Build)
           prerelease: true
           overwrite_files: true
-          files: dist/*
+          files: |
+            dist/*.apk
+            dist/*.aab
+            dist/*.xpi
+            dist/*.zip
+            dist/*.crx
+            dist/SHA256SUMS.txt
 
       - name: Upload Android Test Reports on Failure
         if: failure()
