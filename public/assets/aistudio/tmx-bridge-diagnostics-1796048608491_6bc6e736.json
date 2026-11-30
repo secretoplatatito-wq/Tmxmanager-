@@ -1,0 +1,176 @@
+{
+  "schema": "tmx-diagnostics-v2",
+  "generatedAt": "2026-11-30T14:23:19.711Z",
+  "privacyGuarantee": "Local-only report. Cookies, tokens, and upload URL query signatures are redacted.",
+  "capabilities": {
+    "checkedAt": "2026-11-30T14:23:19.696Z",
+    "environment": {
+      "browserName": "Lemur Browser",
+      "exactBrandMasked": false,
+      "engine": "Blink / Chromium",
+      "engineVersion": "154.0.0.0",
+      "isAndroid": true,
+      "isDesktopUa": false,
+      "manifestVersion": 3,
+      "backgroundMode": "service_worker (MV3)",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36"
+    },
+    "apis": {
+      "storageLocal": true,
+      "storageSession": true,
+      "runtimeSendMessage": true,
+      "tabsQuery": true,
+      "tabsSendMessage": true,
+      "scripting": false,
+      "offscreen": false,
+      "declarativeNetRequest": false,
+      "notifications": false,
+      "webCryptoSha256": true,
+      "fileSlice": true,
+      "blobStream": true,
+      "dataTransferAttach": true,
+      "showOpenFilePicker": true,
+      "opfs": true,
+      "webAssembly": true,
+      "sharedArrayBuffer": false,
+      "webCodecs": true,
+      "playbackQuality": true
+    },
+    "dataTransferNote": "DataTransfer + File constructor active for R1 page input attachment.",
+    "deviceMemoryGb": 8,
+    "storageEstimate": {
+      "quotaBytes": 10737498674,
+      "usageBytes": 80434,
+      "freeBytes": 10737418240
+    },
+    "limitations": [
+      "chrome.offscreen is unavailable (common on Android Chromium/Lemur); transfers run in popup/page context.",
+      "crossOriginIsolated / SharedArrayBuffer unavailable; multi-threaded FFmpeg pthreads cannot run.",
+      "Browser UA is Mobile; enable Lemur/Firefox \"Desktop site\" if TikTok Studio serves mobile redirect."
+    ]
+  },
+  "ffmpegStatus": {
+    "available": false,
+    "bundledCorePresent": false,
+    "webAssembly": true,
+    "sharedArrayBuffer": false,
+    "multithreaded": false,
+    "deviceMemoryGb": 8,
+    "freeStorageBytes": 10737418240,
+    "safeMaxFileBytes": 536870912,
+    "versionInfo": "Not bundled (Mode 1 Original Preservation active)",
+    "codecs": [],
+    "reason": "Local vendor/ffmpeg/ffmpeg-core.js + ffmpeg-core.wasm are not bundled in this lightweight extension build."
+  },
+  "sessionSummary": {
+    "connected": true,
+    "isUploadRoute": true,
+    "isDesktopMode": true,
+    "uploadInputDetected": true,
+    "uploadStatus": "tmx-hud-selected",
+    "activeTabUrl": "https://www.tiktok.com/tiktokstudio/upload"
+  },
+  "jobs": [
+    {
+      "byteLength": 60999884,
+      "fileName": "TMX_45347_1795920655286.mp4",
+      "id": "page_TMX_45347_1795920655286.mp4_60999884",
+      "mode": "original_preservation",
+      "sha256": "803ad4c5a6947713bd096bd98b153a1061edb99895f815b0337ed0e002ae5e27",
+      "source": "tmx-hud-selected",
+      "status": "ready",
+      "updatedAt": "2026-11-30T14:22:31.226Z"
+    }
+  ],
+  "errors": [],
+  "currentInspection": {
+    "aspectRatio": null,
+    "atomTree": [
+      {
+        "depth": 0,
+        "offset": 0,
+        "size": 24,
+        "type": "ftyp"
+      },
+      {
+        "depth": 0,
+        "offset": 24,
+        "size": 3192,
+        "type": "free"
+      },
+      {
+        "depth": 0,
+        "offset": 3216,
+        "size": 60991255,
+        "type": "mdat"
+      }
+    ],
+    "audioBitrateBps": null,
+    "audioChannels": null,
+    "audioCodec": null,
+    "audioPresent": false,
+    "audioSampleRateHz": null,
+    "avgGopFrames": null,
+    "bitDepth": null,
+    "chromaSubsampling": null,
+    "colorPrimaries": null,
+    "colorSpace": null,
+    "compatibleBrands": [
+      "isom",
+      "mp42"
+    ],
+    "containerFormat": "MP4 (mp42)",
+    "dolbyVisionDetected": false,
+    "dolbyVisionProfile": null,
+    "durationSeconds": null,
+    "estimatedContainerBitrateBps": null,
+    "fileName": "TMX_45347_1795920655286.mp4",
+    "fileSizeBytes": 60999884,
+    "fps": null,
+    "hdr10Detected": false,
+    "hdrMetadata": null,
+    "headerHexPreview": "0000: 00 00 00 18 66 74 79 70 6d 70 34 32 00 00 00 00  |....ftypmp42....|\n0010: 69 73 6f 6d 6d 70 34 32 00 00 0c 78 66 72 65 65  |isommp42...xfree|\n0020: 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30  |0000000000000000|\n0030: 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30 30  |0000000000000000|",
+    "height": null,
+    "isVfr": null,
+    "keyframeCount": null,
+    "majorBrand": "mp42",
+    "masteringDisplayLuminance": null,
+    "matrixCoefficients": null,
+    "maxCllNits": null,
+    "maxFallNits": null,
+    "mimeType": "video/mp4",
+    "pixelFormat": null,
+    "rotationDegrees": null,
+    "totalVideoFrames": null,
+    "transferCharacteristics": null,
+    "unavailableFields": [
+      "Resolution",
+      "Frame Rate (FPS)",
+      "Video Bitrate",
+      "Audio Bitrate",
+      "Video Codec",
+      "Pixel Format",
+      "Color Primaries",
+      "Transfer Characteristics",
+      "Matrix Coefficients",
+      "HDR Metadata"
+    ],
+    "videoBitrateBps": null,
+    "videoCodec": null,
+    "videoProfile": null,
+    "width": null
+  },
+  "currentIntegrity": {
+    "byteLength": 60999884,
+    "mode": "streaming-full-sha256",
+    "sha256": "803ad4c5a6947713bd096bd98b153a1061edb99895f815b0337ed0e002ae5e27",
+    "verifiedFullBytes": true,
+    "workingBufferBytes": 4194304
+  },
+  "readiness": null,
+  "pageDiagnostics": {
+    "hasShadowInputs": true,
+    "inputCandidatesCount": 2,
+    "isTopWindow": true
+  }
+}
