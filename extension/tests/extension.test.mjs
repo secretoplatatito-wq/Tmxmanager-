@@ -31,11 +31,37 @@ import {
 import {
   PROCESSING_MODES,
   buildFfmpegArguments,
+  demuxAviToMp4,
+  demuxEbmlToMp4,
+  demuxFlvToMp4,
+  demuxMpegTsToMp4,
+  executeContainerBypassRemuxPipeline,
   executeLocalProcessing,
+  forgeMp4ContainerInBrowser,
   probeFfmpegAvailability,
+  splitAdtsAacFrames,
   validateProcessingRequest
 } from '../src/ffmpeg-bridge.js';
-import { Mp4Muxer } from '../src/mp4-muxer.js';
+import {
+  ExpGolombBitReader,
+  Mp4Muxer,
+  annexBToLengthPrefixedSample,
+  buildAudioSpecificConfig,
+  buildAv1CodecConfigRecord,
+  buildVp9CodecConfigRecord,
+  createForgedMp4ReadableStream,
+  extractMp4TrackSamplesMetadata,
+  forgeIsobmffStream,
+  parseAudioSpecificConfig,
+  parseAv1SequenceHeaderObu,
+  parseAvcSps,
+  parseIsobmffBoxTree,
+  parseMoofSegments,
+  readLeb128,
+  sanitizePrivacyUdtaAtoms,
+  splitAv1Obus,
+  stripEmulationPreventionBytes
+} from '../src/mp4-muxer.js';
 import { buildPythonCliSnippet, probePythonCompanion } from '../src/python-bridge.js';
 import {
   FPS_CHOICES,
@@ -557,7 +583,10 @@ test('Mp4Muxer generates +faststart 4K 240fps and 8K 480fps MP4s verified by bin
   assert.equal(meta4k.width, 2160);
   assert.equal(meta4k.height, 3840);
   assert.equal(meta4k.fps, 240);
-  assert.equal(meta4k.fastStartLikely, true);
+  const topBoxes4k = parseIsobmffBoxTree(out4k.bytes, 0, out4k.bytes.byteLength, 0);
+  const moovIdx = topBoxes4k.findIndex((b) => b.type === 'moov');
+  const mdatIdx = topBoxes4k.findIndex((b) => b.type === 'mdat');
+  assert.ok(moovIdx !== -1 && mdatIdx !== -1 && moovIdx < mdatIdx, 'Expected moov before mdat (+faststart)');
   assert.equal(meta4k.videoCodec, 'H.265 / HEVC');
   const audit4k = verifyMediaTargetMatch(meta4k, {
     targetWidth: 2160,
@@ -566,7 +595,7 @@ test('Mp4Muxer generates +faststart 4K 240fps and 8K 480fps MP4s verified by bin
     targetBitrateMbps: 96
   });
   assert.equal(audit4k.passed, true);
-  assert.ok(meta4k.byteRateBytesPerSec > 11_000_000);
+  assert.ok(meta4k.videoBitrateBps >= 96_000_000);
 
   // 8K 4320x7680 @ 480 FPS H.264
   const mux8k = new Mp4Muxer({
@@ -596,22 +625,22 @@ test('Mp4Muxer generates +faststart 4K 240fps and 8K 480fps MP4s verified by bin
 
 test('inspectBinaryMediaHeader recognizes AVI, FLV, MPEG-TS, Ogg, and MKV containers for bypass routing', () => {
   const avi = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x41, 0x56, 0x49, 0x20, 0, 0, 0, 0]);
-  assert.equal(inspectBinaryMediaHeader(avi.buffer, 'clip.avi', 'video/x-msvideo', 1024).containerFormat, 'AVI (RIFF)');
+  assert.equal(inspectBinaryMediaHeader(avi.buffer, 'clip.avi', 'video/x-msvideo', 1024).containerFormat, 'AVI (RIFF — requires remux/transcode)');
 
   const flv = new Uint8Array([0x46, 0x4c, 0x56, 0x01, 0x05, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]);
-  assert.equal(inspectBinaryMediaHeader(flv.buffer, 'clip.flv', 'video/x-flv', 1024).containerFormat, 'FLV');
+  assert.equal(inspectBinaryMediaHeader(flv.buffer, 'clip.flv', 'video/x-flv', 1024).containerFormat, 'FLV (Flash Video — requires remux/transcode)');
 
   const ts = new Uint8Array(400);
   ts[0] = 0x47;
   ts[188] = 0x47;
   ts[376] = 0x47;
-  assert.equal(inspectBinaryMediaHeader(ts.buffer, 'stream.ts', 'video/mp2t', 400).containerFormat, 'MPEG-TS');
+  assert.equal(inspectBinaryMediaHeader(ts.buffer, 'stream.ts', 'video/mp2t', 400).containerFormat, 'MPEG-TS (Transport Stream — requires remux/transcode)');
 
   const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-  assert.equal(inspectBinaryMediaHeader(ogg.buffer, 'clip.ogv', 'video/ogg', 1024).containerFormat, 'Ogg Video');
+  assert.equal(inspectBinaryMediaHeader(ogg.buffer, 'clip.ogv', 'video/ogg', 1024).containerFormat, 'Ogg Media (OGV — requires transcode to MP4)');
 
   const mkv = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0, 0, 0, 0, 0, 0, 0]);
-  assert.equal(inspectBinaryMediaHeader(mkv.buffer, 'clip.mkv', 'video/x-matroska', 1024).containerFormat, 'Matroska / WebM');
+  assert.equal(inspectBinaryMediaHeader(mkv.buffer, 'clip.mkv', 'video/x-matroska', 1024).containerFormat, 'Matroska / MKV (EBML)');
 });
 
 test('ffmpeg-bridge builds 8K 480fps strict-bitrate CFR CLI args and WebCodecs/Python bridges behave accurately', async () => {
@@ -662,4 +691,527 @@ test('ffmpeg-bridge builds 8K 480fps strict-bitrate CFR CLI args and WebCodecs/P
   assert.equal(pyOnline.cpuCount, 16);
   assert.match(buildPythonCliSnippet({ fileName: 'raw.avi', resolution: '4320x7680', fps: 480, bitrateMbps: 200 }), /4320x7680.*480.*200/);
 });
+
+test('ExpGolombBitReader, Annex-B->AVCC converter, and SPS parser handle emulation prevention & length prefixes', () => {
+  // Strip 0x00 0x00 0x03 emulation prevention bytes
+  const withEpb = new Uint8Array([0x67, 0x64, 0x00, 0x00, 0x03, 0x01, 0x2a]);
+  const stripped = stripEmulationPreventionBytes(withEpb);
+  assert.deepEqual(Array.from(stripped), [0x67, 0x64, 0x00, 0x00, 0x01, 0x2a]);
+
+  // Baseline Exp-Golomb UE/SE decoding: 1 -> 0, 010 -> 1, 011 -> 2, 00100 -> 3
+  const br = new ExpGolombBitReader(new Uint8Array([0b1_010_011_0, 0b0100_0000]));
+  assert.equal(br.readUE(), 0);
+  assert.equal(br.readUE(), 1);
+  assert.equal(br.readUE(), 2);
+  assert.equal(br.readUE(), 3);
+
+  // Valid Baseline H.264 1920x1080 SPS (profile 66, level 4.0)
+  const sps = new Uint8Array([0x67, 0x42, 0xc0, 0x28, 0xd9, 0x00, 0x78, 0x02, 0x27, 0xe5, 0x9a, 0x80, 0x80, 0x80, 0xa0]);
+  const parsedSps = parseAvcSps(sps);
+  assert.equal(parsedSps.codec, 'h264');
+  assert.equal(parsedSps.profileIdc, 66);
+  assert.equal(parsedSps.levelIdc, 40);
+  assert.equal(parsedSps.width, 1920);
+  assert.equal(parsedSps.height, 1080);
+
+  // Annex-B start-code stream -> 4-byte length-prefixed AVCC sample + muxer auto-extraction
+  const pps = new Uint8Array([0x68, 0xce, 0x38, 0x80]);
+  const idr = new Uint8Array([0x65, 0x88, 0x84, 0x21, 0xaa, 0xbb]);
+  const annexBSample = concatBytes(
+    new Uint8Array([0, 0, 0, 1]), sps,
+    new Uint8Array([0, 0, 1]), pps,
+    new Uint8Array([0, 0, 0, 1]), idr
+  );
+  const converted = annexBToLengthPrefixedSample(annexBSample);
+  assert.equal(converted.sps.length, 1);
+  assert.equal(converted.pps.length, 1);
+  const avccView = new DataView(converted.sampleBytes.buffer);
+  assert.equal(avccView.getUint32(0, false), idr.length);
+  assert.equal(converted.sampleBytes[4], 0x65);
+
+  const mux = new Mp4Muxer({ width: 1920, height: 1080, fps: 60, codec: 'h264' });
+  mux.addVideoChunk(annexBSample, { isKey: true, isAnnexB: true });
+  const out = mux.finalize();
+  assert.equal(out.videoFrames, 1);
+  assert.ok(mux._collectedSps.length === 1 && mux._collectedPps.length === 1);
+});
+
+test('forgeIsobmffStream & forgeMp4ContainerInBrowser relocate moov before mdat (+faststart) and shift stco offsets cleanly', async () => {
+  const ftyp = makeBox('ftyp', new TextEncoder().encode('isom\x00\x00\x02\x00isomiso2mp41'));
+  const rawFrameBytes = new Uint8Array(4096);
+  for (let i = 0; i < rawFrameBytes.length; i++) rawFrameBytes[i] = (i * 17) & 0xff;
+  const mdat = makeBox('mdat', rawFrameBytes);
+
+  // Build synthetic moov placed AFTER mdat (non-faststart) with stco pointing to mdat payload start
+  const sampleOffsetBeforeForge = ftyp.length + 8;
+  const moovBase = buildSyntheticMp4({ width: 1080, height: 1920, hdr: false, rotation90: false });
+  const baseBoxes = parseIsobmffBoxTree(moovBase, 0, moovBase.length, 0);
+  const origMoovRaw = moovBase.subarray(baseBoxes[1].offset, baseBoxes[1].offset + baseBoxes[1].size);
+
+  // Inject an stco box into the video stbl via forgeIsobmffStream's source structure
+  const stcoPayload = new Uint8Array(12);
+  new DataView(stcoPayload.buffer).setUint32(4, 1, false);
+  new DataView(stcoPayload.buffer).setUint32(8, sampleOffsetBeforeForge, false);
+  const stcoBox = makeBox('stco', stcoPayload);
+
+  // Rebuild moov inserting stcoBox right inside the first stbl
+  const moovPayload = origMoovRaw.subarray(8);
+  const mKids = parseIsobmffBoxTree(moovPayload, 0, moovPayload.length, 0);
+  const mvhdRaw = moovPayload.subarray(mKids[0].offset, mKids[0].offset + mKids[0].size);
+  const trak1Payload = moovPayload.subarray(mKids[1].payloadStart, mKids[1].payloadEnd);
+  const trak1Kids = parseIsobmffBoxTree(trak1Payload, 0, trak1Payload.length, 0);
+  const tkhdRaw = trak1Payload.subarray(trak1Kids[0].offset, trak1Kids[0].offset + trak1Kids[0].size);
+  const mdiaPayload = trak1Payload.subarray(trak1Kids[1].payloadStart, trak1Kids[1].payloadEnd);
+  const mdiaKids = parseIsobmffBoxTree(mdiaPayload, 0, mdiaPayload.length, 0);
+  const mdhdRaw = mdiaPayload.subarray(mdiaKids[0].offset, mdiaKids[0].offset + mdiaKids[0].size);
+  const hdlrRaw = mdiaPayload.subarray(mdiaKids[1].offset, mdiaKids[1].offset + mdiaKids[1].size);
+  const minfPayload = mdiaPayload.subarray(mdiaKids[2].payloadStart, mdiaKids[2].payloadEnd);
+  const minfKids = parseIsobmffBoxTree(minfPayload, 0, minfPayload.length, 0);
+  const stblPayload = minfPayload.subarray(minfKids[0].payloadStart, minfKids[0].payloadEnd);
+  const newStbl = makeBox('stbl', concatBytes(stblPayload, stcoBox));
+  const newTrak1 = makeBox('trak', concatBytes(tkhdRaw, makeBox('mdia', concatBytes(mdhdRaw, hdlrRaw, makeBox('minf', newStbl)))));
+  const nonFastStartMoov = makeBox('moov', concatBytes(mvhdRaw, newTrak1));
+
+  const nonFastStartFileBytes = concatBytes(ftyp, mdat, nonFastStartMoov);
+  const inputFile = new File([nonFastStartFileBytes], 'late_moov.mp4', { type: 'video/mp4' });
+
+  const forgedResult = await forgeMp4ContainerInBrowser({
+    file: inputFile,
+    fastStart: true,
+    rotationDegrees: 90,
+    displayWidth: 2160,
+    displayHeight: 3840,
+    targetBitrateMbps: 80
+  });
+
+  const outBuf = await forgedResult.outputFile.arrayBuffer();
+  const outBytes = new Uint8Array(outBuf);
+  const topOut = parseIsobmffBoxTree(outBytes, 0, outBytes.length, 0);
+
+  assert.deepEqual(topOut.map((b) => b.type), ['ftyp', 'moov', 'mdat']);
+  const forgedMdatBox = topOut[2];
+  // Exact mdat bytes must remain untouched
+  assert.deepEqual(
+    Array.from(outBytes.subarray(forgedMdatBox.offset + 8, forgedMdatBox.offset + forgedMdatBox.size)),
+    Array.from(rawFrameBytes)
+  );
+
+  // Verify stco chunk offset points strictly to new mdat payload start (forgedMdatBox.offset + 8)
+  const forgedMoovPayload = outBytes.subarray(topOut[1].payloadStart, topOut[1].payloadEnd);
+  const forgedMoovKids = parseIsobmffBoxTree(forgedMoovPayload, 0, forgedMoovPayload.length, 0);
+  const fTrakPayload = forgedMoovPayload.subarray(forgedMoovKids[1].payloadStart, forgedMoovKids[1].payloadEnd);
+  const fTrakKids = parseIsobmffBoxTree(fTrakPayload, 0, fTrakPayload.length, 0);
+  const fMdiaPayload = fTrakPayload.subarray(fTrakKids[1].payloadStart, fTrakKids[1].payloadEnd);
+  const fMdiaKids = parseIsobmffBoxTree(fMdiaPayload, 0, fMdiaPayload.length, 0);
+  const fMinfPayload = fMdiaPayload.subarray(fMdiaKids[2].payloadStart, fMdiaKids[2].payloadEnd);
+  const fMinfKids = parseIsobmffBoxTree(fMinfPayload, 0, fMinfPayload.length, 0);
+  const fStblPayload = fMinfPayload.subarray(fMinfKids[0].payloadStart, fMinfKids[0].payloadEnd);
+  const fStblKids = parseIsobmffBoxTree(fStblPayload, 0, fStblPayload.length, 0);
+  const fStco = fStblKids.find((n) => n.type === 'stco');
+  const shiftedChunkOffset = new DataView(fStblPayload.buffer, fStblPayload.byteOffset + fStco.payloadStart + 8, 4).getUint32(0, false);
+  assert.equal(shiftedChunkOffset, forgedMdatBox.offset + 8);
+
+  assert.equal(forgedResult.actualMeta.width, 2160);
+  assert.equal(forgedResult.actualMeta.height, 3840);
+  assert.equal(forgedResult.actualMeta.rotationDegrees, 90);
+  assert.equal(forgedResult.actualMeta.videoBitrateBps, 80_000_000);
+
+  const nonFastForge = await forgeIsobmffStream({ file: inputFile, fastStart: false });
+  assert.equal(nonFastForge.fastStartPlaced, false);
+  assert.equal(nonFastForge.offsetDelta, 0);
+});
+
+test('main-world-hook.js executes [HANDSHAKE], [FLUSH], and [BRIDGE & TUNNEL] FormData restoration reliably', async () => {
+  const hookCode = readFileSync(path.join(ROOT_DIR, 'extension/src/main-world-hook.js'), 'utf8');
+  const dispatched = {};
+  const winListeners = {};
+  const terminatedWorkers = [];
+  const fetchCalls = [];
+
+  class MockFormData {
+    constructor() { this._entries = []; }
+    append(k, v, name) { this._entries.push([k, v, name]); }
+    *entries() { for (const [k, v] of this._entries) yield [k, v]; }
+  }
+  class MockWorker {
+    constructor(url, opts) { this.url = url; this.opts = opts; }
+    terminate() { terminatedWorkers.push(this.url); }
+  }
+
+  const sandbox = {
+    location: { origin: 'https://www.tiktok.com', href: 'https://www.tiktok.com/tiktokstudio/upload', pathname: '/tiktokstudio/upload' },
+    history: { pushState: () => {}, replaceState: () => {} },
+    document: { querySelectorAll: () => [] },
+    HTMLInputElement: class {},
+    XMLHttpRequest: class {},
+    Blob,
+    File,
+    FormData: MockFormData,
+    URL: { createObjectURL: () => 'blob:https://www.tiktok.com/123', revokeObjectURL: () => {} },
+    Worker: MockWorker,
+    DOMException,
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    setTimeout,
+    clearTimeout,
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, init });
+      return { ok: true, status: 200 };
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = (ev, fn) => { (winListeners[ev] ||= []).push(fn); };
+  sandbox.window.dispatchEvent = (ev) => { (dispatched[ev.type] ||= []).push(ev.detail); };
+
+  vm.runInNewContext(hookCode, sandbox);
+
+  // 1. Verify [HANDSHAKE & EXECUTE]
+  winListeners['tmx-handshake-init']?.forEach((fn) => fn({
+    detail: { nonce: 'nonce_abc123', rawTunnelArmed: true, blockCompressionWorkers: true }
+  }));
+  assert.equal(dispatched['tmx-handshake-ack'][0].verified, true);
+  assert.equal(dispatched['tmx-handshake-ack'][0]._tmxNonce, 'nonce_abc123');
+
+  // 2. Spawn compression worker & verify [FLUSH] terminates it
+  new sandbox.window.Worker('https://www.tiktok.com/static/ffmpeg-worker.js', { name: 'transcode' });
+  winListeners['tmx-flush-request']?.forEach((fn) => fn({ detail: {} }));
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(terminatedWorkers.length, 1);
+  assert.equal(dispatched['tmx-flush-completed'][0].terminatedWorkers, 1);
+
+  // 3. Register verified 10 KB raw File and send shrunk 2 KB FormData File through hooked fetch()
+  const rawFile = new File([new Uint8Array(10_000)], 'master_4k.mp4', { type: 'video/mp4' });
+  winListeners['tmx-register-raw-tunnel']?.forEach((fn) => fn({ detail: { file: rawFile, clearFirst: true } }));
+
+  const shrunkFile = new File([new Uint8Array(2_000)], 'master_4k.mp4', { type: 'video/mp4' });
+  const fd = new MockFormData();
+  fd.append('file', shrunkFile);
+
+  await sandbox.window.fetch('https://open-upload.tiktokapis.com/upload?token=sec', { method: 'POST', body: fd });
+  assert.equal(dispatched['tmx-compression-intercepted'][0].swapped, true);
+  assert.equal(dispatched['tmx-compression-intercepted'][0].restoredBytes, 10_000);
+  const uploadedEntries = Array.from(fetchCalls[0].init.body.entries());
+  assert.equal(uploadedEntries[0][1].size, 10_000);
+});
+
+test('AV1/VP9/ASC codec config records, sample-table extractor, fMP4 moof parser, privacy sanitizer, and ReadableStream work accurately', async () => {
+  // 1. LEB128 + AudioSpecificConfig roundtrip
+  const leb = readLeb128(new Uint8Array([0x80, 0x01]));
+  assert.equal(leb.value, 128);
+  assert.equal(leb.bytesRead, 2);
+
+  const asc = buildAudioSpecificConfig({ audioObjectType: 2, sampleRate: 44100, channels: 2 });
+  const parsedAsc = parseAudioSpecificConfig(asc);
+  assert.equal(parsedAsc.audioObjectType, 2);
+  assert.equal(parsedAsc.sampleRate, 44100);
+  assert.equal(parsedAsc.channels, 2);
+
+  // 2. AV1 reduced-still-picture Sequence Header OBU + av1C + Mp4Muxer + extractMp4TrackSamplesMetadata
+  // Bitstream: seq_profile=0(3), still=1(1), reduced=1(1), level=13(5)=01101, w_bits_m1=11(4)=1011, h_bits_m1=11(4)=1011, w-1=1919(12), h-1=1079(12), ...
+  const av1SeqBits = [
+    '000', '1', '1', '01101',
+    '1011', '1011',
+    (1919).toString(2).padStart(12, '0'),
+    (1079).toString(2).padStart(12, '0'),
+    '000', // sb/filter/edge
+    '0', '0', '0', // superres/cdef/restoration
+    '0', // high_bitdepth
+    '0', // mono
+    '0', // color_desc
+    '0', // color_range
+    '00' // chroma sample pos
+  ].join('');
+  const av1SeqBytes = new Uint8Array(Math.ceil(av1SeqBits.length / 8));
+  for (let i = 0; i < av1SeqBits.length; i++) {
+    if (av1SeqBits[i] === '1') av1SeqBytes[i >> 3] |= (1 << (7 - (i & 7)));
+  }
+  const obuPacket = concatBytes(new Uint8Array([(1 << 3) | 2, av1SeqBytes.length]), av1SeqBytes);
+  const obus = splitAv1Obus(obuPacket);
+  assert.equal(obus.length, 1);
+  assert.equal(obus[0].obuType, 1);
+  const parsedSeq = parseAv1SequenceHeaderObu(obus[0].payload);
+  assert.equal(parsedSeq.width, 1920);
+  assert.equal(parsedSeq.height, 1080);
+
+  const av1c = buildAv1CodecConfigRecord(parsedSeq, obuPacket);
+  assert.equal(av1c[0], 0x81);
+  const vpcc = buildVp9CodecConfigRecord({ profile: 0, level: 51, bitDepth: 8 });
+  assert.equal(vpcc.length, 8);
+
+  const muxAv1 = new Mp4Muxer({ width: 1920, height: 1080, fps: 120, codec: 'av1', hasAudio: true, audioSampleRate: 44100 });
+  muxAv1.addVideoChunk(obuPacket, { isKey: true, ctsOffsetUs: 0 });
+  muxAv1.addVideoChunk(new Uint8Array([0x32, 0x02, 0xaa, 0xbb]), { isKey: false, ctsOffsetUs: 8333 });
+  muxAv1.addAudioChunk(new Uint8Array([0x21, 0x10, 0x05]), { decoderConfig: { description: asc } });
+  const av1Out = muxAv1.finalizeToBlobParts();
+  const av1File = new File(av1Out.parts, 'clip_av1.mp4', { type: 'video/mp4' });
+  const extracted = await extractMp4TrackSamplesMetadata(av1File);
+  assert.equal(extracted.videoTrack.sampleEntryType, 'av01');
+  assert.equal(extracted.videoTrack.width, 1920);
+  assert.equal(extracted.videoTrack.height, 1080);
+  assert.equal(extracted.videoTrack.samples.length, 2);
+  assert.equal(extracted.videoTrack.samples[0].isKey, true);
+  assert.equal(extracted.videoTrack.samples[1].isKey, false);
+
+  // 3. ReadableStream chunking
+  const stream = createForgedMp4ReadableStream(av1Out.parts, 1024);
+  const reader = stream.getReader();
+  let totalStreamBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalStreamBytes += value.byteLength;
+  }
+  assert.equal(totalStreamBytes, av1File.size);
+
+  // 4. sanitizePrivacyUdtaAtoms + parseMoofSegments
+  const udtaBox = makeBox('udta', new TextEncoder().encode('gps_location'));
+  const mvhdBox = makeBox('mvhd', new Uint8Array(96));
+  const moovWithUdtaPayload = concatBytes(mvhdBox, udtaBox);
+  const moovChildren = parseIsobmffBoxTree(moovWithUdtaPayload, 0, moovWithUdtaPayload.length, 0);
+  const cleaned = sanitizePrivacyUdtaAtoms(moovChildren, moovWithUdtaPayload);
+  assert.equal(cleaned.removedCount, 1);
+
+  const tfhd = makeBox('tfhd', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]));
+  const tfdt = makeBox('tfdt', new Uint8Array([0, 0, 0, 0, 0, 0, 0x10, 0x00]));
+  const trunPayload = new Uint8Array(16);
+  const trunView = new DataView(trunPayload.buffer);
+  trunPayload[2] = 0x03; // sample duration + size flags (0x000300)
+  trunView.setUint32(4, 1, false);
+  trunView.setUint32(8, 3000, false);
+  trunView.setUint32(12, 512, false);
+  const trun = makeBox('trun', trunPayload);
+  const moof = makeBox('moof', makeBox('traf', concatBytes(tfhd, tfdt, trun)));
+  const segs = parseMoofSegments(moof, 0);
+  assert.equal(segs.length, 1);
+  assert.equal(segs[0].trackId, 1);
+  assert.equal(segs[0].baseDecodeTime, 4096);
+  assert.equal(segs[0].samples[0].size, 512);
+});
+
+test('Pure-JS FLV, MPEG-TS, MKV (EBML), and AVI demuxers remux losslessly to +faststart MP4', async () => {
+  // Valid 1920x1080 AVC SPS + PPS + IDR
+  const sps = new Uint8Array([0x67, 0x42, 0xc0, 0x28, 0xd9, 0x00, 0x78, 0x02, 0x27, 0xe5, 0x9a, 0x80, 0x80, 0x80, 0xa0]);
+  const pps = new Uint8Array([0x68, 0xce, 0x38, 0x80]);
+  const idr = new Uint8Array([0x65, 0x88, 0x84, 0x21, 0xaa, 0xbb]);
+
+  const avcC = new Uint8Array([
+    1, 66, 0xc0, 40, 0xff, 0xe1,
+    0, sps.length, ...sps,
+    1, 0, pps.length, ...pps
+  ]);
+  const avccSample = concatBytes(new Uint8Array([0, 0, 0, idr.length]), idr);
+  const annexBSample = concatBytes(
+    new Uint8Array([0, 0, 0, 1]), sps,
+    new Uint8Array([0, 0, 0, 1]), pps,
+    new Uint8Array([0, 0, 0, 1]), idr
+  );
+
+  // Build valid ADTS AAC frame (48000Hz = idx 3, 2ch, protectionAbsent=1 -> 7 byte header + 4 bytes payload = 11 bytes)
+  const adtsFrameLen = 11;
+  const adtsFrame = new Uint8Array([
+    0xff, 0xf1,
+    (1 << 6) | (3 << 2) | 0,
+    (2 << 6) | ((adtsFrameLen >>> 11) & 0x03),
+    (adtsFrameLen >>> 3) & 0xff,
+    ((adtsFrameLen & 0x07) << 5) | 0x1f,
+    0xfc,
+    0x21, 0x10, 0x05, 0x00
+  ]);
+  const adtsParsed = splitAdtsAacFrames(adtsFrame);
+  assert.equal(adtsParsed.frames.length, 1);
+  assert.equal(adtsParsed.sampleRate, 48000);
+  assert.equal(adtsParsed.channels, 2);
+
+  // 1. Synthetic FLV (Header + AVC seq header + AVC video tag + AAC config + AAC frame)
+  const makeFlvTag = (type, tsMs, payload) => {
+    const buf = new Uint8Array(11 + payload.length + 4);
+    buf[0] = type;
+    buf[1] = (payload.length >>> 16) & 0xff;
+    buf[2] = (payload.length >>> 8) & 0xff;
+    buf[3] = payload.length & 0xff;
+    buf[4] = (tsMs >>> 16) & 0xff;
+    buf[5] = (tsMs >>> 8) & 0xff;
+    buf[6] = tsMs & 0xff;
+    buf[7] = (tsMs >>> 24) & 0xff;
+    buf.set(payload, 11);
+    new DataView(buf.buffer).setUint32(11 + payload.length, 11 + payload.length, false);
+    return buf;
+  };
+  const flvHeader = new Uint8Array([0x46, 0x4c, 0x56, 0x01, 0x05, 0, 0, 0, 9, 0, 0, 0, 0]);
+  const flvBytes = concatBytes(
+    flvHeader,
+    makeFlvTag(9, 0, concatBytes(new Uint8Array([0x17, 0x00, 0, 0, 0]), avcC)),
+    makeFlvTag(9, 0, concatBytes(new Uint8Array([0x17, 0x01, 0, 0, 0]), avccSample)),
+    makeFlvTag(9, 16, concatBytes(new Uint8Array([0x27, 0x01, 0, 0, 0]), avccSample)),
+    makeFlvTag(8, 0, concatBytes(new Uint8Array([0xaf, 0x00]), adtsParsed.audioSpecificConfig)),
+    makeFlvTag(8, 0, concatBytes(new Uint8Array([0xaf, 0x01]), adtsParsed.frames[0]))
+  );
+  const flvFile = new File([flvBytes], 'stream.flv', { type: 'video/x-flv' });
+  const flvOut = await executeContainerBypassRemuxPipeline({ file: flvFile, targetBitrateMbps: 50 });
+  assert.equal(flvOut.demuxer, 'pure-js-flv-remux');
+  assert.equal(flvOut.actualMeta.width, 1920);
+  assert.equal(flvOut.actualMeta.height, 1080);
+
+  // 2. Synthetic MPEG-TS (PAT -> PMT -> Video PES + Audio PES)
+  const makeTsPkt = (pid, pusi, payload) => {
+    const pkt = new Uint8Array(188).fill(0xff);
+    pkt[0] = 0x47;
+    pkt[1] = (pusi ? 0x40 : 0x00) | ((pid >>> 8) & 0x1f);
+    pkt[2] = pid & 0xff;
+    pkt[3] = 0x10;
+    pkt.set(payload, 4);
+    return pkt;
+  };
+  const patPayload = new Uint8Array([0, 0x00, 0xb0, 13, 0, 1, 0xc1, 0, 0, 0, 1, 0xe1, 0x00, 0, 0, 0, 0]);
+  const pmtPayload = new Uint8Array([
+    0, 0x02, 0xb0, 23, 0, 1, 0xc1, 0, 0, 0xe1, 0x01, 0xf0, 0,
+    0x1b, 0xe1, 0x01, 0xf0, 0,
+    0x0f, 0xe1, 0x02, 0xf0, 0,
+    0, 0, 0, 0
+  ]);
+  const makePes = (streamId, pts90, es) => {
+    const b0 = ((pts90 >>> 30) & 0x07) << 1 | 0x21;
+    const b1 = (pts90 >>> 22) & 0xff;
+    const b2 = (((pts90 >>> 15) & 0x7f) << 1) | 0x01;
+    const b3 = (pts90 >>> 7) & 0xff;
+    const b4 = ((pts90 & 0x7f) << 1) | 0x01;
+    return concatBytes(new Uint8Array([0, 0, 1, streamId, 0, 0, 0x80, 0x80, 5, b0, b1, b2, b3, b4]), es);
+  };
+  const tsBytes = concatBytes(
+    makeTsPkt(0x0000, true, patPayload),
+    makeTsPkt(0x0100, true, pmtPayload),
+    makeTsPkt(0x0101, true, makePes(0xe0, 90000, annexBSample)),
+    makeTsPkt(0x0101, true, makePes(0xe0, 90750, annexBSample)), // 120 FPS (750 ticks @ 90kHz)
+    makeTsPkt(0x0102, true, makePes(0xc0, 90000, adtsFrame))
+  );
+  const tsFile = new File([tsBytes], 'clip.ts', { type: 'video/mp2t' });
+  const tsOut = await executeContainerBypassRemuxPipeline({ file: tsFile });
+  assert.equal(tsOut.demuxer, 'pure-js-mpegts-remux');
+  assert.equal(tsOut.actualMeta.fps, 120);
+  assert.equal(tsOut.actualMeta.audioPresent, true);
+
+  // 3. Synthetic MKV (EBML)
+  const ebmlElem = (idBytes, payloadBytes) => {
+    const len = payloadBytes.length;
+    const szBytes = len < 127 ? new Uint8Array([0x80 | len]) : new Uint8Array([0x40 | (len >>> 8), len & 0xff]);
+    return concatBytes(new Uint8Array(idBytes), szBytes, payloadBytes);
+  };
+  const ebmlHeader = ebmlElem([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array([0x42, 0x86, 0x81, 0x01]));
+  const tracks = ebmlElem([0x16, 0x54, 0xae, 0x6b], ebmlElem([0xae], concatBytes(
+    ebmlElem([0xd7], new Uint8Array([1])),
+    ebmlElem([0x83], new Uint8Array([1])),
+    ebmlElem([0x86], new TextEncoder().encode('V_MPEG4/ISO/AVC')),
+    ebmlElem([0x63, 0xa2], avcC),
+    ebmlElem([0xe0], concatBytes(
+      ebmlElem([0xb0], new Uint8Array([0x07, 0x80])), // 1920
+      ebmlElem([0xba], new Uint8Array([0x04, 0x38]))  // 1080
+    ))
+  )));
+  const simpleBlock0 = ebmlElem([0xa3], concatBytes(new Uint8Array([0x81, 0, 0, 0x80]), avccSample));
+  const simpleBlock1 = ebmlElem([0xa3], concatBytes(new Uint8Array([0x81, 0, 16, 0x00]), avccSample));
+  const cluster = ebmlElem([0x1f, 0x43, 0xb6, 0x75], concatBytes(ebmlElem([0xe7], new Uint8Array([0])), simpleBlock0, simpleBlock1));
+  const mkvBytes = concatBytes(ebmlHeader, ebmlElem([0x18, 0x53, 0x80, 0x67], concatBytes(tracks, cluster)));
+  const mkvOut = await demuxEbmlToMp4(new File([mkvBytes], 'clip.mkv', { type: 'video/x-matroska' }));
+  assert.equal(mkvOut.demuxer, 'pure-js-ebml-remux');
+
+  // 4. Synthetic AVI (RIFF/AVI with avih + strf H264 + 00dc Annex-B frame)
+  const makeRiffChunk = (fourcc, data) => {
+    const pad = data.length & 1;
+    const out = new Uint8Array(8 + data.length + pad);
+    out.set(new TextEncoder().encode(fourcc), 0);
+    new DataView(out.buffer).setUint32(4, data.length, true);
+    out.set(data, 8);
+    return out;
+  };
+  const avih = new Uint8Array(56);
+  const avihView = new DataView(avih.buffer);
+  avihView.setUint32(0, 8333, true); // 120fps
+  avihView.setUint32(32, 1920, true);
+  avihView.setUint32(36, 1080, true);
+  const strf = new Uint8Array(40);
+  strf.set(new TextEncoder().encode('H264'), 16);
+  const aviBody = concatBytes(
+    new TextEncoder().encode('AVI '),
+    makeRiffChunk('avih', avih),
+    makeRiffChunk('strf', strf),
+    makeRiffChunk('00dc', annexBSample)
+  );
+  const aviOut = await demuxAviToMp4(new File([makeRiffChunk('RIFF', aviBody)], 'clip.avi', { type: 'video/x-msvideo' }));
+  assert.equal(aviOut.demuxer, 'pure-js-avi-remux');
+  const aviCheckBuf = await aviOut.outputFile.arrayBuffer();
+  const aviBoxes = parseIsobmffBoxTree(new Uint8Array(aviCheckBuf), 0, aviCheckBuf.byteLength, 0);
+  assert.ok(aviBoxes.findIndex((b) => b.type === 'moov') < aviBoxes.findIndex((b) => b.type === 'mdat'));
+});
+
+test('Upgraded main-world-hook.js supports FormData.append swap, Request fetch body, SharedWorker block, and wire-slice coverage', async () => {
+  const hookCode = readFileSync(path.join(ROOT_DIR, 'extension/src/main-world-hook.js'), 'utf8');
+  const dispatched = {};
+  const winListeners = {};
+  const fetchCalls = [];
+
+  class MockFormData {
+    constructor() { this._entries = []; }
+    append(k, v, name) { this._entries.push([k, v, name]); }
+    set(k, v, name) { this._entries.push([k, v, name]); }
+    *entries() { for (const [k, v] of this._entries) yield [k, v]; }
+  }
+  class MockWorker {
+    constructor(url, opts) { this.url = url; this.opts = opts; }
+    terminate() {}
+  }
+
+  const sandbox = {
+    location: { origin: 'https://www.tiktok.com', href: 'https://www.tiktok.com/tiktokstudio/upload', pathname: '/tiktokstudio/upload' },
+    history: { pushState: () => {}, replaceState: () => {} },
+    document: { querySelectorAll: () => [] },
+    HTMLInputElement: class {},
+    XMLHttpRequest: class {},
+    Blob,
+    File,
+    FormData: MockFormData,
+    Headers: globalThis.Headers,
+    Request: globalThis.Request,
+    URL: { createObjectURL: () => 'blob:https://www.tiktok.com/123', revokeObjectURL: () => {} },
+    Worker: MockWorker,
+    SharedWorker: MockWorker,
+    DOMException,
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    setTimeout,
+    clearTimeout,
+    fetch: async (input, init) => {
+      fetchCalls.push({ input, init });
+      return { ok: true, status: 200 };
+    },
+    window: null
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = (ev, fn) => { (winListeners[ev] ||= []).push(fn); };
+  sandbox.window.dispatchEvent = (ev) => { (dispatched[ev.type] ||= []).push(ev.detail); };
+
+  vm.runInNewContext(hookCode, sandbox);
+
+  const rawFile = new File([new Uint8Array(10_000)], 'master_8k.mp4', { type: 'video/mp4' });
+  winListeners['tmx-register-raw-tunnel']?.forEach((fn) => fn({ detail: { file: rawFile, clearFirst: true } }));
+
+  // 1. SharedWorker compression blocking
+  assert.throws(() => new sandbox.window.SharedWorker('https://www.tiktok.com/compress-worker.js'), /TMX Raw Tunnel Guard/);
+
+  // 2. FormData.prototype.append early swap when shrunk Blob appended
+  const shrunk = new File([new Uint8Array(1_500)], 'master_8k.mp4', { type: 'video/mp4' });
+  const fd = new MockFormData();
+  fd.append('file', shrunk, 'master_8k.mp4');
+  assert.equal(Array.from(fd.entries())[0][1].size, 10_000);
+
+  // 3. Slice range coverage tracking & probe status
+  rawFile.slice(0, 4000);
+  rawFile.slice(3000, 10000); // overlapping -> merged = [0, 10000] = 100%
+  winListeners['tmx-probe-hooks-status']?.forEach((fn) => fn());
+  const report = dispatched['tmx-hooks-status-report'][0];
+  assert.equal(report.coverage.overallPct, 100);
+  assert.equal(report.swappedPayloads, 1);
+  assert.equal(report.hooksActive.formData, true);
+  assert.equal(report.hooksActive.sharedWorker, true);
+});
+
+
 

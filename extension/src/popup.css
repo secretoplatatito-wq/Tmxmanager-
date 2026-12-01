@@ -291,6 +291,10 @@ h2 {
   min-width: 0;
 }
 
+.kv-item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .kv-item span {
   font-size: 10px;
   color: var(--text-muted);

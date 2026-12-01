@@ -42,6 +42,9 @@
   let networkBuffer = [];
   let transferredBytesAccum = 0;
   let bridgeModulesPromise = null;
+  const sessionNonce = `tmx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  let handshakeVerified = false;
+  let lastHookSnapshot = null;
 
   function isTikTokHost() {
     const h = (location.hostname || '').toLowerCase();
@@ -113,18 +116,56 @@
     if (bridgeModulesPromise) return bridgeModulesPromise;
     bridgeModulesPromise = (async () => {
       try {
-        const [engine, diag, webcodecs, pyBridge] = await Promise.all([
+        const [engine, diag, webcodecs, pyBridge, muxer, ffmpeg] = await Promise.all([
           import(api.runtime.getURL('bridge-engine.js')),
           import(api.runtime.getURL('diagnostics-engine.js')),
           import(api.runtime.getURL('webcodecs-engine.js')).catch(() => null),
-          import(api.runtime.getURL('python-bridge.js')).catch(() => null)
+          import(api.runtime.getURL('python-bridge.js')).catch(() => null),
+          import(api.runtime.getURL('mp4-muxer.js')).catch(() => null),
+          import(api.runtime.getURL('ffmpeg-bridge.js')).catch(() => null)
         ]);
-        return { engine, diag, webcodecs, pyBridge };
+        return { engine, diag, webcodecs, pyBridge, muxer, ffmpeg };
       } catch {
         return null;
       }
     })();
     return bridgeModulesPromise;
+  }
+
+  function performMainWorldHandshake() {
+    try {
+      window.dispatchEvent(new CustomEvent('tmx-handshake-init', {
+        detail: {
+          nonce: sessionNonce,
+          rawTunnelArmed: true,
+          blockCompressionWorkers: true,
+          autoUnlockInputs: autoBypassAccept
+        }
+      }));
+    } catch {
+      // Ignore dispatch issues
+    }
+  }
+
+  function triggerFlushPipeline(forceAllWorkers = false) {
+    try {
+      window.dispatchEvent(new CustomEvent('tmx-flush-request', {
+        detail: { nonce: sessionNonce, forceAllWorkers }
+      }));
+    } catch {
+      // Ignore dispatch issues
+    }
+  }
+
+  function registerFileInRawTunnel(file, sha256 = null) {
+    if (!file) return;
+    try {
+      window.dispatchEvent(new CustomEvent('tmx-register-raw-tunnel', {
+        detail: { nonce: sessionNonce, file, sha256, clearFirst: false }
+      }));
+    } catch {
+      // Ignore tunnel registration errors
+    }
   }
 
   function injectMainWorldHook() {
@@ -332,10 +373,19 @@
         for (const ev of networkBuffer) {
           const li = document.createElement('li');
           li.className = ev.status >= 200 && ev.status < 400 ? 'log-ok' : 'log-warning';
-          li.textContent = `[${ev.transport?.toUpperCase()}] ${ev.method} ${ev.host || 'tiktok'} • ${formatBytesLocal(ev.bodyBytes || 0)} • HTTP ${ev.status || '?'}`;
+          const covStr = ev.coverage?.overallPct != null ? ` • Wire ${ev.coverage.overallPct}%` : '';
+          li.textContent = `[${ev.transport?.toUpperCase()}] ${ev.method} ${ev.host || 'tiktok'} • ${formatBytesLocal(ev.bodyBytes || 0)} • HTTP ${ev.status || '?'}${covStr}`;
           netList.appendChild(li);
         }
       }
+    }
+
+    const hookLine = hudShadow.getElementById?.('hudPipelineTelemetry');
+    if (hookLine && lastHookSnapshot) {
+      const hooks = Object.values(lastHookSnapshot.hooksActive || {}).filter(Boolean).length;
+      const total = Object.keys(lastHookSnapshot.hooksActive || {}).length || 9;
+      const covPct = lastHookSnapshot.coverage?.overallPct ?? 0;
+      hookLine.textContent = `5-Stage Hooks ${hooks}/${total} • Swaps ${lastHookSnapshot.swappedPayloads || 0} • Blocked Workers ${lastHookSnapshot.terminatedWorkers || 0} • Wire ${covPct}%`;
     }
   }
 
@@ -484,6 +534,7 @@
           <div class="right">
             <input type="file" id="topFileInput" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.flv,.ts,.m4v,.3gp,.ogv" hidden />
             <button type="button" class="btn primary" id="topPickBtn">Universal Pick</button>
+            <button type="button" class="btn" id="topFlushBtn">Flush Cache</button>
             <button type="button" class="btn" id="topUnlockBtn">Unlock Inputs</button>
             <button type="button" class="btn" id="topUpscaleBtn">4K/8K • 480fps</button>
           </div>
@@ -495,8 +546,12 @@
       topFile?.addEventListener('change', async (e) => {
         const f = e.target?.files?.[0];
         if (!f) return;
+        triggerFlushPipeline(false);
         await handleAttachOriginalFileToTikTok(f);
         e.target.value = '';
+      });
+      topbarShadow.getElementById?.('topFlushBtn')?.addEventListener('click', () => {
+        triggerFlushPipeline(false);
       });
       topbarShadow.getElementById?.('topUnlockBtn')?.addEventListener('click', () => {
         unlockFileInputs(true);
@@ -749,6 +804,7 @@
             <div class="hud-pane ${activeHudTab === 'bridge' ? 'active' : ''}" id="hudPane-bridge">
               <div class="hud-meta" id="hudBody">Scanning TikTok Studio uploader...</div>
               <div class="hud-submeta" id="hudSubMeta">Original bytes preserved locally • Mode 1</div>
+              <div class="hud-submeta" id="hudPipelineTelemetry">5-Stage Guard: Initializing...</div>
               <div class="hud-progress-track" id="hudProgressTrack"><div class="hud-progress-fill" id="hudProgressFill"></div></div>
               <input type="file" id="tmxShadowFileInput" accept="video/*,.mp4,.mov,.mkv,.webm,.avi,.flv,.ts,.m4v,.3gp,.ogv" hidden />
               <div class="hud-btn-row">
@@ -801,6 +857,8 @@
                 </label>
               </div>
               <button type="button" class="hud-btn primary" id="hudRunTranscodeBtn">Upscale / Convert &amp; Attach to TikTok</button>
+              <button type="button" class="hud-btn" id="hudBypassRemuxBtn">Bypass Container &rarr; MP4 (Lossless Remux)</button>
+              <button type="button" class="hud-btn" id="hudForgeAtomsBtn">Zero-Reencode ISOBMFF Atom Forge (+faststart)</button>
             </div>
 
             <div class="hud-pane ${activeHudTab === 'logs' ? 'active' : ''}" id="hudPane-logs">
@@ -817,6 +875,8 @@
       const shadowFileInput = hudShadow.getElementById?.('tmxShadowFileInput');
       const rescanBtn = hudShadow.getElementById?.('hudRescanBtn');
       const runTranscodeBtn = hudShadow.getElementById?.('hudRunTranscodeBtn');
+      const bypassRemuxBtn = hudShadow.getElementById?.('hudBypassRemuxBtn');
+      const forgeAtomsBtn = hudShadow.getElementById?.('hudForgeAtomsBtn');
       const copyHashBtn = hudShadow.getElementById?.('hudCopyHashBtn');
 
       toggleBtn?.addEventListener('click', () => {
@@ -830,6 +890,7 @@
       });
 
       rescanBtn?.addEventListener('click', () => {
+        triggerFlushPipeline(false);
         unlockFileInputs(true);
         reportPageStatus(true);
       });
@@ -841,12 +902,67 @@
       shadowFileInput?.addEventListener('change', async (e) => {
         const file = e.target?.files?.[0];
         if (!file) return;
+        triggerFlushPipeline(false);
         await handleAttachOriginalFileToTikTok(file);
         e.target.value = '';
       });
 
       runTranscodeBtn?.addEventListener('click', () => {
         runInPageUpscaleAndAttach().catch(() => {});
+      });
+
+      bypassRemuxBtn?.addEventListener('click', async () => {
+        if (!lastVerifiedFile) {
+          pushHudLog('warning', 'Select an MKV/FLV/TS/AVI/MP4/MOV file first to lossless-remux into +faststart MP4.');
+          return;
+        }
+        const mods = await loadBridgeModules();
+        if (!mods?.ffmpeg?.executeContainerBypassRemuxPipeline) {
+          pushHudLog('error', 'Container bypass remuxer module unavailable.');
+          return;
+        }
+        try {
+          bypassRemuxBtn.disabled = true;
+          const remuxed = await mods.ffmpeg.executeContainerBypassRemuxPipeline({
+            file: lastVerifiedFile,
+            sourceMeta: lastInspectedMeta,
+            targetBitrateMbps: Number(hudShadow?.getElementById?.('hudTargetBitrate')?.value || 80)
+          });
+          pushHudLog('ok', `Lossless Container Bypass (${remuxed.demuxer || 'isobmff'}) -> ${remuxed.outputFile.name}`);
+          await inspectPageSelectedFile(remuxed.outputFile, 'tmx-bypass-remux');
+          await attachFileToUploadInput(findBestUploadInput(), remuxed.outputFile);
+        } catch (err) {
+          pushHudLog('error', `Bypass Remux error: ${err?.message || err}`);
+        } finally {
+          bypassRemuxBtn.disabled = false;
+        }
+      });
+
+      forgeAtomsBtn?.addEventListener('click', async () => {
+        if (!lastVerifiedFile) {
+          pushHudLog('warning', 'Select an MP4/MOV file first to run zero-reencode +faststart atom forging.');
+          return;
+        }
+        const mods = await loadBridgeModules();
+        if (!mods?.muxer?.forgeIsobmffStream) {
+          pushHudLog('error', 'ISOBMFF binary forger unavailable.');
+          return;
+        }
+        try {
+          forgeAtomsBtn.disabled = true;
+          const forged = await mods.muxer.forgeIsobmffStream({
+            file: lastVerifiedFile,
+            fastStart: true,
+            targetBitrateBps: Number(hudShadow?.getElementById?.('hudTargetBitrate')?.value || 80) * 1_000_000
+          });
+          pushHudLog('ok', `Forged MP4 atoms cleanly (${forged.mutations.join('; ')}).`);
+          await inspectPageSelectedFile(forged.outputFile, 'tmx-isobmff-forged');
+          await attachFileToUploadInput(findBestUploadInput(), forged.outputFile);
+        } catch (err) {
+          pushHudLog('error', `ISOBMFF Forge error: ${err?.message || err}`);
+        } finally {
+          forgeAtomsBtn.disabled = false;
+        }
       });
 
       copyHashBtn?.addEventListener('click', async () => {
@@ -923,6 +1039,7 @@
       }
       const dt = new DataTransfer();
       dt.items.add(file);
+      registerFileInRawTunnel(file, lastVerifiedHash);
       isBridgeDispatchingChange = true;
       input.files = dt.files;
       input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -930,7 +1047,7 @@
       setTimeout(() => {
         isBridgeDispatchingChange = false;
       }, 250);
-      pushHudLog('ok', `Attached ${file.name} (${formatBytesLocal(file.size)}) to TikTok <input> via DataTransfer.`);
+      pushHudLog('ok', `Attached ${file.name} (${formatBytesLocal(file.size)}) & armed Raw Tunnel via DataTransfer.`);
       return true;
     } catch (err) {
       isBridgeDispatchingChange = false;
@@ -1017,6 +1134,7 @@
       lastVerifiedFile = file;
       lastVerifiedHash = sha256;
       lastInspectedMeta = fullMeta;
+      registerFileInRawTunnel(file, sha256);
 
       const shortHash = sha256 ? `${sha256.slice(0, 12)}...` : 'unavailable';
       const fpsStr = fullMeta?.fps ? ` @ ${fullMeta.fps}fps` : '';
@@ -1194,7 +1312,50 @@
 
   window.addEventListener('tmx-main-world-ready', () => {
     mainWorldHookActive = true;
+    performMainWorldHandshake();
     if (autoBypassAccept) unlockFileInputs(false);
+  });
+  window.addEventListener('tmx-handshake-ack', (e) => {
+    if (e?.detail?.verified) {
+      handshakeVerified = true;
+      lastHookSnapshot = e.detail;
+      renderHudConsole();
+      pushHudLog('ok', 'Main-world Raw Tunnel & Flush Handshake verified.');
+    }
+  });
+  window.addEventListener('tmx-hooks-status-report', (e) => {
+    if (e?.detail) {
+      lastHookSnapshot = e.detail;
+      renderHudConsole();
+    }
+  });
+  window.addEventListener('tmx-pipeline-executed', (e) => {
+    const d = e?.detail || {};
+    if (d.coverage || d.hooksActive) {
+      lastHookSnapshot = {
+        ...(lastHookSnapshot || {}),
+        coverage: d.coverage || lastHookSnapshot?.coverage,
+        hooksActive: d.hooksActive || lastHookSnapshot?.hooksActive,
+        swappedPayloads: d.swappedPayloads ?? lastHookSnapshot?.swappedPayloads ?? 0
+      };
+      renderHudConsole();
+    }
+    pushHudLog('ok', `[PIPELINE] 5-Stage Guard executed (wire coverage ${d.coverage?.overallPct ?? 0}%).`);
+  });
+  window.addEventListener('tmx-flush-completed', (e) => {
+    const d = e?.detail || {};
+    pushHudLog('ok', `[FLUSH] Revoked ${d.revokedUrls || 0} blob(s), stopped ${d.terminatedWorkers || 0} worker(s), cleared ${d.clearedCaches || 0} cache(s) & ${d.clearedIdbs || 0} IDB draft(s).`);
+  });
+  window.addEventListener('tmx-worker-blocked', (e) => {
+    pushHudLog('warning', `[GUARD] Terminated compression ${e?.detail?.kind || 'worker'} attempt: ${e?.detail?.scriptUrl || 'inline'}`);
+  });
+  window.addEventListener('tmx-canvas-encode-observed', (e) => {
+    const d = e?.detail || {};
+    pushHudLog('warning', `[GUARD] Observed canvas ${d.op || 'toBlob'} (${d.width || '?'}x${d.height || '?'}) while Raw Tunnel active.`);
+  });
+  window.addEventListener('tmx-compression-intercepted', (e) => {
+    const d = e?.detail || {};
+    pushHudLog(d.swapped ? 'ok' : 'warning', `[TUNNEL] ${d.swapped ? 'Restored verified raw File bytes' : 'Detected shrunk FormData payload'} on ${d.url || 'upload'}.`);
   });
   window.addEventListener('tmx-route-change', onPossibleRouteChange);
   window.addEventListener('popstate', onPossibleRouteChange);
@@ -1222,6 +1383,9 @@
   window.addEventListener('tmx-upload-network-event', (e) => {
     if (!isExactUploadRoute() || !e?.detail) return;
     const ev = e.detail;
+    if (ev.coverage) {
+      lastHookSnapshot = { ...(lastHookSnapshot || {}), coverage: ev.coverage };
+    }
     networkBuffer = [ev, ...networkBuffer].slice(0, 25);
     if (ev.bodyBytes > 0 && ev.status >= 200 && ev.status < 400) {
       transferredBytesAccum += ev.bodyBytes;
@@ -1305,6 +1469,9 @@
 
     if (message.type === 'TMX_PING_PAGE' || message.type === 'TMX_RESCAN_UPLOADER') {
       const exactRoute = isExactUploadRoute();
+      if (exactRoute) {
+        try { window.dispatchEvent(new CustomEvent('tmx-probe-hooks-status')); } catch { /* ignore */ }
+      }
       const candidates = exactRoute ? scanUploadInputs() : [];
       const input = candidates[0]?.input || null;
       const attachedFile = input?.files?.[0] || lastVerifiedFile || null;
@@ -1320,11 +1487,24 @@
         inputCount: candidates.length,
         isDesktopMode: isDesktopEnvironment(),
         mainWorldHookActive,
+        handshakeVerified,
+        hookSnapshot: lastHookSnapshot,
         attachedFileName: attachedFile?.name || null,
         attachedFileSize: attachedFile?.size || null,
         lastVerifiedHash,
         lastInspectedMeta
       });
+      return false;
+    }
+
+    if (message.type === 'TMX_FLUSH_STUDIO') {
+      if (isExactUploadRoute()) {
+        triggerFlushPipeline(Boolean(message.forceAllWorkers));
+        unlockFileInputs(true);
+        sendResponse({ ok: true, flushed: true });
+      } else {
+        sendResponse({ ok: false, flushed: false });
+      }
       return false;
     }
 

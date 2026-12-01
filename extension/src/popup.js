@@ -21,7 +21,9 @@ import {
   PROCESSING_MODES,
   PROCESSING_MODE_LABELS,
   buildFfmpegArguments,
+  executeContainerBypassRemuxPipeline,
   executeLocalProcessing,
+  forgeMp4ContainerInBrowser,
   probeFfmpegAvailability,
   validateProcessingRequest
 } from './ffmpeg-bridge.js';
@@ -285,6 +287,21 @@ async function detectActiveTikTokTab(manualRescan = false) {
     $('dashSelectedFile').textContent = `${ping.attachedFileName} (${formatBytes(ping.attachedFileSize || 0)})`;
     if (ping.lastVerifiedHash) {
       $('dashIntegrity').textContent = `Page SHA-256: ${ping.lastVerifiedHash.slice(0, 12)}...`;
+    }
+  }
+
+  const telEl = $('dashTunnelTelemetry');
+  if (telEl) {
+    const snap = ping?.hookSnapshot;
+    if (snap) {
+      const activeHooks = Object.values(snap.hooksActive || {}).filter(Boolean).length;
+      const totalHooks = Object.keys(snap.hooksActive || {}).length || 9;
+      const pct = snap.coverage?.overallPct ?? 0;
+      telEl.textContent = `${snap.verified ? 'Handshake OK' : 'Pending'} • Hooks ${activeHooks}/${totalHooks} • Swaps ${snap.swappedPayloads || 0} • Wire ${pct}%`;
+    } else if (ping?.isUploadRoute) {
+      telEl.textContent = ping.mainWorldHookActive ? 'Main-World Guard Armed' : 'Isolated Guard Only';
+    } else {
+      telEl.textContent = 'Open /tiktokstudio/upload to arm';
     }
   }
 }
@@ -729,6 +746,19 @@ $('btnOpenStudio').addEventListener('click', () => {
 
 $('btnRescanTab').addEventListener('click', () => detectActiveTikTokTab(true));
 
+$('btnFlushStudio')?.addEventListener('click', async () => {
+  const tab = await queryActiveTab();
+  if (!tab?.id) {
+    $('publishedTelemetryNote').textContent = 'Open TikTok Studio (/tiktokstudio/upload) to flush page caches & compression workers.';
+    return;
+  }
+  const res = await sendTabMessage(tab.id, { type: 'TMX_FLUSH_STUDIO' });
+  $('publishedTelemetryNote').textContent = res?.flushed
+    ? 'Dispatched [FLUSH]: cleared upload caches, revoked preview blobs & terminated compression workers on active TikTok Studio tab.'
+    : 'Active tab is not /tiktokstudio/upload; open TikTok Studio Upload first.';
+  await refreshBackgroundSession();
+});
+
 const openDiagPage = () => {
   const url = api?.runtime?.getURL ? api.runtime.getURL('diagnostics.html') : 'diagnostics.html';
   if (api?.tabs?.create) api.tabs.create({ url });
@@ -826,6 +856,81 @@ $('btnRunWebCodecs')?.addEventListener('click', async () => {
     await refreshBackgroundSession();
   } finally {
     $('btnRunWebCodecs').disabled = false;
+  }
+});
+
+$('btnBypassRemux')?.addEventListener('click', async () => {
+  if (!currentFile) {
+    $('processingStatusLog').textContent = 'Select a source MKV/FLV/TS/AVI/MP4/MOV file first to bypass-remux to +faststart MP4.';
+    return;
+  }
+  const opts = getCustomOptions();
+  $('btnBypassRemux').disabled = true;
+  $('processingStatusLog').textContent = 'Running pure-JS container demux + +faststart MP4 remux (zero re-encoding)...';
+  try {
+    const remuxed = await executeContainerBypassRemuxPipeline({
+      file: currentFile,
+      sourceMeta: currentMeta,
+      targetBitrateMbps: opts.bitrateMbps,
+      preserveHdr10Atoms: $('processingModeSelect').value === PROCESSING_MODES.HDR10
+    });
+    preparedFile = remuxed.outputFile;
+    preparedMeta = remuxed.actualMeta;
+    const integrity = await computeFileIntegrity(preparedFile);
+    preparedHash = integrity.sha256;
+    processingHistory.unshift(remuxed.historyEntry);
+    $('btnDownloadTranscoded')?.classList.remove('hidden');
+    $('processingStatusLog').textContent = `Bypass Remux Ready: ${preparedFile.name} (${formatBytes(preparedFile.size)}) • ${remuxed.mutations.join(', ')}`;
+    if ($('webcodecsAuditResult')) {
+      const m = preparedMeta;
+      $('webcodecsAuditResult').textContent = `PASS (${remuxed.demuxer || 'isobmff'}): ${m.videoCodec || 'Video'} ${m.width || '?'}x${m.height || '?'} @ ${m.fps || '?'}fps • +faststart MP4`;
+      $('webcodecsAuditResult').style.color = 'var(--ok)';
+    }
+    renderAllViews();
+    updateChunkPlanSummary();
+  } catch (err) {
+    $('processingStatusLog').textContent = `Bypass Remux failed: ${err.message}`;
+    if ($('webcodecsAuditResult')) {
+      $('webcodecsAuditResult').textContent = err.message;
+      $('webcodecsAuditResult').style.color = 'var(--warn)';
+    }
+  } finally {
+    $('btnBypassRemux').disabled = false;
+  }
+});
+
+$('btnForgeIsobmff')?.addEventListener('click', async () => {
+  if (!currentFile) {
+    $('processingStatusLog').textContent = 'Select a source MP4/MOV file first to forge ISOBMFF atoms.';
+    return;
+  }
+  const opts = getCustomOptions();
+  $('btnForgeIsobmff').disabled = true;
+  try {
+    const forged = await forgeMp4ContainerInBrowser({
+      file: currentFile,
+      sourceMeta: currentMeta,
+      fastStart: true,
+      targetBitrateMbps: opts.bitrateMbps,
+      preserveHdr10Atoms: $('processingModeSelect').value === PROCESSING_MODES.HDR10
+    });
+    preparedFile = forged.outputFile;
+    preparedMeta = forged.actualMeta;
+    const integrity = await computeFileIntegrity(preparedFile);
+    preparedHash = integrity.sha256;
+    processingHistory.unshift(forged.historyEntry);
+    $('btnDownloadTranscoded')?.classList.remove('hidden');
+    $('processingStatusLog').textContent = `Forged +faststart MP4 (${forged.mutations.join(', ')}) — zero lossy recompression!`;
+    if ($('webcodecsAuditResult')) {
+      $('webcodecsAuditResult').textContent = `moov relocated (${formatBytes(forged.moovBytes)}), stco/co64 offset delta ${forged.offsetDelta >= 0 ? '+' : ''}${forged.offsetDelta} B.`;
+      $('webcodecsAuditResult').style.color = 'var(--ok)';
+    }
+    renderAllViews();
+    updateChunkPlanSummary();
+  } catch (err) {
+    $('processingStatusLog').textContent = `ISOBMFF Forge error: ${err.message}`;
+  } finally {
+    $('btnForgeIsobmff').disabled = false;
   }
 });
 

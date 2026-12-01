@@ -44,11 +44,13 @@
             <div class="kv-item"><span>Active Mode</span><strong id="dashActiveMode">Mode 1 (Original)</strong></div>
             <div class="kv-item"><span>Selected File</span><strong id="dashSelectedFile">None</strong></div>
             <div class="kv-item"><span>Byte Integrity</span><strong id="dashIntegrity">Unverified</strong></div>
+            <div class="kv-item"><span>Tunnel &amp; Hooks (5-Stage)</span><strong id="dashTunnelTelemetry">Awaiting /tiktokstudio/upload</strong></div>
           </div>
           <div class="action-row">
             <button type="button" class="btn-primary" id="btnQuickPick">Select Any Video</button>
             <button type="button" class="btn-secondary" id="btnOpenStudio">Open TikTok Studio</button>
             <button type="button" class="btn-secondary" id="btnRescanTab">Re-Scan &amp; Unlock</button>
+            <button type="button" class="btn-secondary" id="btnFlushStudio">Flush Cache &amp; Workers</button>
             <button type="button" class="btn-secondary" id="btnInspectPublished">Inspect Page Video</button>
           </div>
           <ul class="diag-list compact-list" id="readinessChecklist"></ul>
@@ -247,11 +249,13 @@
 
           <div class="action-row">
             <button type="button" class="btn-primary" id="btnRunWebCodecs">Browser WebCodecs Encode</button>
+            <button type="button" class="btn-secondary" id="btnBypassRemux">Bypass Container &rarr; MP4 (Lossless)</button>
+            <button type="button" class="btn-secondary" id="btnForgeIsobmff">Forge MP4 Atoms (+faststart)</button>
             <button type="button" class="btn-secondary" id="btnValidateProcessing">Validate &amp; CLI</button>
             <button type="button" class="btn-secondary hidden" id="btnDownloadTranscoded">Save Output MP4</button>
             <button type="button" class="btn-secondary hidden" id="btnFallbackMode1">Fallback Mode 1</button>
           </div>
-          <p class="status-log" id="processingStatusLog">WebCodecs uses local MediaCodec + WebGL2 + Mp4Muxer (no external CDN). Unsupported codecs/8K-480fps can use Python FFmpeg Companion below.</p>
+          <p class="status-log" id="processingStatusLog">WebCodecs uses local MediaCodec + WebGL2 + Mp4Muxer (no external CDN). Bypass Container remuxes FLV/TS/MKV/AVI to +faststart MP4 losslessly in JS.</p>
           <p class="status-log" id="webcodecsAuditResult"></p>
         </div>
 
