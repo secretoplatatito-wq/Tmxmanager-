@@ -198,7 +198,14 @@ class EglTranscodeSurface(encoderInputSurface: Surface) {
         EGL14.eglSwapBuffers(eglDisplay, eglSurface)
     }
 
-    fun renderOesFrame(outWidth: Int, outHeight: Int, gain: Float, ptsNanos: Long) {
+    fun renderOesFrame(
+        outWidth: Int,
+        outHeight: Int,
+        gain: Float,
+        ptsNanos: Long,
+        srcWidth: Int = outWidth,
+        srcHeight: Int = outHeight
+    ) {
         val st = surfaceTexture ?: return
         st.updateTexImage()
         st.getTransformMatrix(texMatrix)
@@ -208,6 +215,17 @@ class EglTranscodeSurface(encoderInputSurface: Surface) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
         Matrix.setIdentityM(mvpMatrix, 0)
+        if (srcWidth > 0 && srcHeight > 0 && outWidth > 0 && outHeight > 0) {
+            val srcAspect = srcWidth.toFloat() / srcHeight.toFloat()
+            val dstAspect = outWidth.toFloat() / outHeight.toFloat()
+            if (kotlin.math.abs(srcAspect - dstAspect) > 0.01f) {
+                if (srcAspect > dstAspect) {
+                    Matrix.scaleM(mvpMatrix, 0, 1f, dstAspect / srcAspect, 1f)
+                } else {
+                    Matrix.scaleM(mvpMatrix, 0, srcAspect / dstAspect, 1f, 1f)
+                }
+            }
+        }
         drawQuad(programOes, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureIdOes, gain)
         EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, ptsNanos)
         EGL14.eglSwapBuffers(eglDisplay, eglSurface)

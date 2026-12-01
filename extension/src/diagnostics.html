@@ -77,7 +77,23 @@
     </div>
 
     <div class="glass-card">
-      <h2>Persisted Jobs &amp; Error Ledger</h2>
+      <div class="card-head-row">
+        <h2>Local Bridges &amp; Storage Workspace</h2>
+        <button type="button" class="btn-mini" id="btnClearOpfs">Purge OPFS Cache</button>
+      </div>
+      <div class="kv-grid">
+        <div class="kv-item"><span>Python FFmpeg Bridge (:8765)</span><strong id="diagPyBridgeDetail">Checking...</strong></div>
+        <div class="kv-item"><span>Android 127.0.0.1 Pairing</span><strong id="diagAndroidDetail">Not paired</strong></div>
+        <div class="kv-item"><span>Hardware Encoders (Py)</span><strong id="diagPyHw">—</strong></div>
+        <div class="kv-item"><span>OPFS Workspace Entries</span><strong id="diagOpfsCount">Checking...</strong></div>
+      </div>
+    </div>
+
+    <div class="glass-card">
+      <div class="card-head-row">
+        <h2>Persisted Jobs &amp; Error Ledger</h2>
+        <input type="search" id="diagFilterInput" class="glass-input compact-select" style="max-width: 240px;" placeholder="Filter logs / errors..." />
+      </div>
       <ul class="diag-list" id="diagErrorsList"></ul>
       <h2 style="margin-top: 12px;">Recent Redacted Activity</h2>
       <ul class="activity-list" id="diagActivityList"></ul>

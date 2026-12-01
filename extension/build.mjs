@@ -58,8 +58,8 @@ export function createChromiumManifest(targetLabel = 'lemur-chromium') {
       128: 'icons/icon-128.png'
     },
     permissions: ['storage', 'activeTab'],
-    host_permissions: ['https://www.tiktok.com/*', 'https://tiktok.com/*'],
-    optional_host_permissions: ['http://127.0.0.1/*', 'http://localhost/*'],
+    host_permissions: ['https://www.tiktok.com/*', 'https://tiktok.com/*', 'http://127.0.0.1/*', 'http://localhost/*'],
+    optional_host_permissions: [],
     action: {
       default_title: 'TMX TikTok HQ Bridge',
       default_popup: 'popup.html',
@@ -87,6 +87,7 @@ export function createChromiumManifest(targetLabel = 'lemur-chromium') {
         resources: [
           'main-world-hook.js',
           'bridge-engine.js',
+          'android-bridge-client.js',
           'diagnostics-engine.js',
           'ffmpeg-bridge.js',
           'mp4-muxer.js',
@@ -118,8 +119,8 @@ export function createFirefoxManifest() {
       128: 'icons/icon-128.png'
     },
     permissions: ['storage', 'activeTab'],
-    host_permissions: ['https://www.tiktok.com/*', 'https://tiktok.com/*'],
-    optional_host_permissions: ['http://127.0.0.1/*', 'http://localhost/*'],
+    host_permissions: ['https://www.tiktok.com/*', 'https://tiktok.com/*', 'http://127.0.0.1/*', 'http://localhost/*'],
+    optional_host_permissions: [],
     action: {
       default_title: 'TMX TikTok HQ Bridge',
       default_popup: 'popup.html',
@@ -147,6 +148,7 @@ export function createFirefoxManifest() {
         resources: [
           'main-world-hook.js',
           'bridge-engine.js',
+          'android-bridge-client.js',
           'diagnostics-engine.js',
           'ffmpeg-bridge.js',
           'mp4-muxer.js',

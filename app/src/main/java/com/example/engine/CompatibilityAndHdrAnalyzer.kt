@@ -18,6 +18,49 @@ import com.example.model.TranscodeReport
  */
 object CompatibilityAndHdrAnalyzer {
 
+    fun effectiveDisplayDimensions(width: Int, height: Int, rotationDegrees: Int?): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) return 1080 to 1920
+        val rot = ((rotationDegrees ?: 0) % 360 + 360) % 360
+        return if ((rot == 90 || rot == 270) && width > height) {
+            height to width
+        } else {
+            width to height
+        }
+    }
+
+    fun resolveOrientedDimensions(source: MediaInspectionResult?, config: TranscodeConfig): Pair<Int, Int> {
+        val (srcW, srcH) = effectiveDisplayDimensions(
+            source?.width ?: 1080,
+            source?.height ?: 1920,
+            source?.rotationDegrees
+        )
+        val rawPair = when (config.resolutionTarget) {
+            ResolutionTarget.SOURCE -> srcW to srcH
+            ResolutionTarget.CUSTOM -> config.customWidth to config.customHeight
+            else -> {
+                val presetLong = maxOf(config.resolutionTarget.width ?: 1920, config.resolutionTarget.height ?: 1080)
+                val presetShort = minOf(config.resolutionTarget.width ?: 1920, config.resolutionTarget.height ?: 1080)
+                if (source == null || srcW <= 0 || srcH <= 0) {
+                    // Default vertical TikTok orientation if no source loaded yet
+                    presetShort to presetLong
+                } else if (srcH > srcW) {
+                    val aspect = srcH.toDouble() / srcW.toDouble()
+                    val calcH = kotlin.math.round(presetShort * aspect).toInt()
+                    presetShort to calcH
+                } else if (srcW > srcH) {
+                    val aspect = srcW.toDouble() / srcH.toDouble()
+                    val calcW = kotlin.math.round(presetShort * aspect).toInt()
+                    calcW to presetShort
+                } else {
+                    presetShort to presetShort
+                }
+            }
+        }
+        val alignedW = (rawPair.first - (rawPair.first % 2)).coerceAtLeast(128)
+        val alignedH = (rawPair.second - (rawPair.second % 2)).coerceAtLeast(128)
+        return alignedW to alignedH
+    }
+
     fun buildPlannedChangeSummary(
         source: MediaInspectionResult?,
         config: TranscodeConfig,
@@ -34,30 +77,19 @@ object CompatibilityAndHdrAnalyzer {
             )
         }
 
+        val (targetW, targetH) = resolveOrientedDimensions(source, config)
+
         if (source.kind == MediaInputKind.IMAGE) {
-            val outW = config.resolutionTarget.width ?: config.customWidth.takeIf { config.resolutionTarget == ResolutionTarget.CUSTOM } ?: source.width.coerceAtLeast(1080)
-            val outH = config.resolutionTarget.height ?: config.customHeight.takeIf { config.resolutionTarget == ResolutionTarget.CUSTOM } ?: source.height.coerceAtLeast(1920)
             return PlannedChangeSummary(
                 operationType = ProcessingOperationType.IMAGE_TO_VIDEO,
                 sourceSummary = "${source.width}x${source.height} • Still Image (${source.mimeType})",
-                plannedSummary = "${outW}x${outH} • ${config.fps} FPS • ${config.codec.displayName} • ${config.imageDurationSeconds}s",
+                plannedSummary = "${targetW}x${targetH} • ${config.fps} FPS • ${config.codec.displayName} • ${config.imageDurationSeconds}s",
                 changes = listOf(
-                    "Synthesizes ${config.imageDurationSeconds}s motion video stream at ${config.fps} FPS.",
+                    "Synthesizes ${config.imageDurationSeconds}s motion video stream at ${config.fps} FPS (orientation matched: ${targetW}x${targetH}).",
                     "Encodes GLES20 surface frames using ${config.codec.displayName} (lossy video encoding)."
                 ),
                 isLosslessVideo = false
             )
-        }
-
-        val targetW = when (config.resolutionTarget) {
-            ResolutionTarget.SOURCE -> source.width
-            ResolutionTarget.CUSTOM -> config.customWidth
-            else -> config.resolutionTarget.width ?: source.width
-        }
-        val targetH = when (config.resolutionTarget) {
-            ResolutionTarget.SOURCE -> source.height
-            ResolutionTarget.CUSTOM -> config.customHeight
-            else -> config.resolutionTarget.height ?: source.height
         }
 
         val resolutionChanged = source.width > 0 && source.height > 0 && (targetW != source.width || targetH != source.height)

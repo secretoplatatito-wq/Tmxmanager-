@@ -57,6 +57,42 @@
         </div>
 
         <div class="glass-card">
+          <div class="card-head-row">
+            <h2>Android Localhost Bridge (127.0.0.1)</h2>
+            <span class="score-pill warn" id="androidBridgePill">DISCONNECTED</span>
+          </div>
+          <p class="hint">Paste the loopback pairing URL copied from TMXManager (<code>http://127.0.0.1:&lt;port&gt;/?token=...</code>) to pull prepared 1080p/4K+ masters directly and sync Studio feedback.</p>
+          <input
+            type="url"
+            id="androidBridgeUrlInput"
+            class="glass-input"
+            placeholder="http://127.0.0.1:18765/?token=..."
+            autocomplete="off"
+          />
+          <div class="kv-grid tabular hidden" id="androidDeviceRow" style="margin-top: 8px;">
+            <div class="kv-item"><span>Android SoC / Thermal</span><strong id="androidDeviceTelemetry">—</strong></div>
+            <div class="kv-item"><span>Bridge Queue Item</span>
+              <select id="androidQueueSelect" class="glass-input compact-select">
+                <option value="">Active Selected / Master</option>
+              </select>
+            </div>
+          </div>
+          <div class="progress-wrap hidden" id="androidPullProgressWrap">
+            <div class="progress-bar"><div class="progress-fill" id="androidPullProgressFill"></div></div>
+            <div class="progress-stats">
+              <span id="androidPullProgressText">0%</span>
+              <span id="androidPullBytesText">0 B</span>
+            </div>
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn-secondary" id="btnConnectAndroidBridge">Connect</button>
+            <button type="button" class="btn-primary" id="btnPullAndroidVideo">Pull Video</button>
+            <button type="button" class="btn-secondary" id="btnAttachPulledToStudio">Push to Studio Tab</button>
+          </div>
+          <p class="status-log" id="androidBridgeStatus">Offline. Start Localhost Bridge Server in TMXManager Android app first.</p>
+        </div>
+
+        <div class="glass-card">
           <h2>4-Stage Quality Comparison (A → D)</h2>
           <div class="table-wrap">
             <table class="compare-table" id="comparisonTable">
@@ -183,6 +219,9 @@
               <span>Resolution Upscale</span>
               <select id="customResolution" class="glass-input compact-select">
                 <option value="source">Keep Source</option>
+                <option value="auto_1080p">Auto 1080p (Match Orientation)</option>
+                <option value="auto_4k">Auto 4K (Match Orientation)</option>
+                <option value="auto_8k">Auto 8K (Match Orientation)</option>
                 <option value="1080x1920">1080×1920 (FHD 9:16)</option>
                 <option value="1920x1080">1920×1080 (FHD 16:9)</option>
                 <option value="2160x3840">2160×3840 (4K 9:16)</option>
@@ -239,6 +278,12 @@
 
           <pre class="atom-pre" id="ffmpegCliPreview"># Mode 1: Original Preservation active.</pre>
 
+          <div class="action-row" style="margin-top: 6px; margin-bottom: 6px;">
+            <button type="button" class="btn-mini preset-pill-btn" data-preset="anti720p">Anti-720p 4K•120</button>
+            <button type="button" class="btn-mini preset-pill-btn" data-preset="safe1080">Safe 1080p•60</button>
+            <button type="button" class="btn-mini preset-pill-btn" data-preset="hdr10_4k">HDR10 HEVC 4K</button>
+            <button type="button" class="btn-mini preset-pill-btn" data-preset="extreme8k">8K•240 FPS</button>
+          </div>
           <div class="progress-wrap hidden" id="webcodecsProgressWrap">
             <div class="progress-bar"><div class="progress-fill" id="webcodecsProgressFill"></div></div>
             <div class="progress-stats">
@@ -251,6 +296,7 @@
             <button type="button" class="btn-primary" id="btnRunWebCodecs">Browser WebCodecs Encode</button>
             <button type="button" class="btn-secondary" id="btnBypassRemux">Bypass Container &rarr; MP4 (Lossless)</button>
             <button type="button" class="btn-secondary" id="btnForgeIsobmff">Forge MP4 Atoms (+faststart)</button>
+            <button type="button" class="btn-secondary" id="btnAuditIsobmff">Audit +faststart</button>
             <button type="button" class="btn-secondary" id="btnValidateProcessing">Validate &amp; CLI</button>
             <button type="button" class="btn-secondary hidden" id="btnDownloadTranscoded">Save Output MP4</button>
             <button type="button" class="btn-secondary hidden" id="btnFallbackMode1">Fallback Mode 1</button>
@@ -264,11 +310,41 @@
             <h2>Python + FFmpeg Native Companion</h2>
             <span class="score-pill warn" id="pythonBridgePill">Checking...</span>
           </div>
-          <p class="hint">Run <code>tmx_ffmpeg_bridge.py serve</code> in Termux/Desktop Python for unrestricted 8K 480 FPS, MKV/AVI/FLV/TS decoding, and FFprobe byte-rate audit.</p>
-          <pre class="atom-pre" id="pythonCliSnippet">python3 tmx_ffmpeg_bridge.py transcode "input.mkv" --res 2160x3840 --fps 240 --bitrate 80 --codec hevc</pre>
+          <p class="hint">Run <code>tmx_ffmpeg_bridge.py serve</code> in Termux/Desktop Python for unrestricted 8K 480 FPS, MKV/AVI/FLV/TS decoding, HDR10 BT.2020 encoding, and FFprobe verification.</p>
+          <div class="kv-grid" style="margin-bottom: 8px;">
+            <div class="kv-item">
+              <span>Hardware Accel</span>
+              <select id="pythonHwAccel" class="glass-input compact-select">
+                <option value="auto" selected>Auto (NVENC/VT/QSV/CPU)</option>
+                <option value="cpu">CPU (libx264/libx265)</option>
+                <option value="nvenc">NVIDIA NVENC</option>
+                <option value="videotoolbox">Apple VideoToolbox</option>
+                <option value="qsv">Intel QuickSync (QSV)</option>
+                <option value="mediacodec">Android MediaCodec</option>
+              </select>
+            </div>
+            <div class="kv-item">
+              <span>Colorimetry</span>
+              <select id="pythonHdrMode" class="glass-input compact-select">
+                <option value="auto" selected>Auto (Preserve HDR)</option>
+                <option value="sdr">SDR (BT.709)</option>
+                <option value="hdr10">HDR10 (BT.2020 PQ)</option>
+                <option value="hlg">HLG (BT.2020)</option>
+              </select>
+            </div>
+          </div>
+          <pre class="atom-pre" id="pythonCliSnippet">python3 tmx_ffmpeg_bridge.py transcode "input.mkv" --res auto_4k --fps 240 --bitrate 80 --codec hevc</pre>
+          <div class="progress-wrap hidden" id="pythonProgressWrap">
+            <div class="progress-bar"><div class="progress-fill" id="pythonProgressFill"></div></div>
+            <div class="progress-stats">
+              <span id="pythonProgressText">0%</span>
+              <span id="pythonProgressMeta">Queued</span>
+            </div>
+          </div>
           <div class="action-row">
             <button type="button" class="btn-secondary" id="btnProbePython">Check Localhost :8765</button>
             <button type="button" class="btn-primary" id="btnRunPythonEncode">Run via Python FFmpeg</button>
+            <button type="button" class="btn-secondary" id="btnRunPythonRemux">Python Lossless Remux</button>
             <button type="button" class="btn-secondary" id="btnDownloadPythonScript">Get Python Bridge (.py)</button>
           </div>
           <p class="status-log" id="pythonBridgeStatus">Optional companion on 127.0.0.1:8765.</p>

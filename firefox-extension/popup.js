@@ -29,13 +29,28 @@ import {
 } from './ffmpeg-bridge.js';
 import {
   probeWebCodecsCapabilityMatrix,
+  resolveTargetDimensions,
   transcodeVideoWithWebCodecs
 } from './webcodecs-engine.js';
 import {
   buildPythonCliSnippet,
   probePythonCompanion,
+  remuxViaPythonCompanion,
   transcodeViaPythonCompanion
 } from './python-bridge.js';
+import {
+  inspectIsobmffFastStartAndConsistency
+} from './mp4-muxer.js';
+import {
+  ANDROID_BRIDGE_URL_STORAGE_KEY,
+  fetchAndroidBridgeQueue,
+  fetchAndroidDeviceTelemetry,
+  parseAndroidBridgeUrl,
+  postFeedbackToAndroidBridge,
+  probeAndroidBridge,
+  pullVideoFromAndroidBridge,
+  sanitizeBridgeUrlForDisplay
+} from './android-bridge-client.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
@@ -230,12 +245,22 @@ function updateProcessingModeUi() {
     : `ffmpeg ${args.join(' ')}`;
 
   if ($('pythonCliSnippet')) {
+    let pyResStr = opts.resolution;
+    if (pyResStr === 'source') {
+      const dims = resolveTargetDimensions('auto_4k', currentMeta?.width, currentMeta?.height);
+      pyResStr = `${dims.width}x${dims.height}`;
+    } else if (/^auto_/i.test(pyResStr)) {
+      const dims = resolveTargetDimensions(pyResStr, currentMeta?.width, currentMeta?.height);
+      pyResStr = `${dims.width}x${dims.height}`;
+    }
     $('pythonCliSnippet').textContent = buildPythonCliSnippet({
       fileName: currentMeta?.fileName || 'input.mkv',
-      resolution: opts.resolution === 'source' ? '2160x3840' : opts.resolution,
+      resolution: pyResStr,
       fps: opts.fps,
       bitrateMbps: opts.bitrateMbps,
-      codec: opts.codec
+      codec: opts.codec,
+      hdrMode: $('pythonHdrMode')?.value || 'auto',
+      hwAccel: $('pythonHwAccel')?.value || 'auto'
     });
   }
 
@@ -253,6 +278,7 @@ async function detectActiveTikTokTab(manualRescan = false) {
   }
 
   const isExactRoute = /^https:\/\/(www\.)?tiktok\.com\/tiktokstudio\/upload\/?(\?.*)?$/i.test(tab.url);
+  const isContentUrl = /^https:\/\/(www\.)?tiktok\.com\/tiktokstudio\/content(\/.*)?(\?.*)?$/i.test(tab.url);
   const isTikTokDomain = /^https:\/\/([^/]+\.)?tiktok\.com\//i.test(tab.url);
 
   if (!isTikTokDomain) {
@@ -272,6 +298,10 @@ async function detectActiveTikTokTab(manualRescan = false) {
       ? `/tiktokstudio/upload (${ping.inputCount || 1} input)`
       : '/tiktokstudio/upload (scanning)';
     $('connectionPill').textContent = ping?.hasFileInput ? 'BRIDGE READY' : 'STUDIO TAB';
+    $('connectionPill').className = 'status-pill';
+  } else if (ping?.isContentRoute || isContentUrl) {
+    $('dashTikTokPage').textContent = '/tiktokstudio/content (Inspector)';
+    $('connectionPill').textContent = 'INSPECTOR';
     $('connectionPill').className = 'status-pill';
   } else {
     $('dashTikTokPage').textContent = 'tiktok.com (non-upload route)';
@@ -777,13 +807,39 @@ $('btnInspectPublished').addEventListener('click', async () => {
       height: res.height,
       durationSeconds: res.durationSeconds
     };
+    const minEdge = Math.min(Number(res.width || 0), Number(res.height || 0));
+    const qualityTag = minEdge > 0 && minEdge < 1080 ? ' • BELOW 1080p' : minEdge >= 1080 ? ' • 1080p+ OK' : '';
     const droppedInfo = res.totalVideoFrames != null
       ? ` • Frames: ${res.totalVideoFrames} (dropped ${res.droppedVideoFrames ?? 0})`
       : '';
     const hdrNote = res.hdrDisplaySupported ? ' • HDR Display Active' : '';
     $('publishedTelemetryNote').textContent =
-      `Stage D Measured: ${res.width}x${res.height}, ${res.durationSeconds ?? '?'}s${droppedInfo}${hdrNote}`;
+      `Stage D Measured: ${res.width}x${res.height}${qualityTag}, ${res.durationSeconds ?? '?'}s${droppedInfo}${hdrNote}`;
     renderComparison();
+
+    const bridgeUrl = $('androidBridgeUrlInput')?.value?.trim();
+    if (bridgeUrl) {
+      const below = minEdge > 0 && minEdge < 1080;
+      postFeedbackToAndroidBridge({
+        rawUrl: bridgeUrl,
+        feedback: {
+          route: tab.url ? sanitizeUrlForLogs(tab.url) : '/tiktokstudio/content',
+          eventType: below ? 'STAGE_D_BELOW_1080P' : 'STAGE_D_INSPECTED',
+          statusLabel: below ? 'BELOW_1080P' : 'HD_1080P_OK',
+          width: res.width,
+          height: res.height,
+          fps: res.estimatedFps || null,
+          byteLength: res.resourceBytes || null,
+          message: `Stage D playback: ${res.width}x${res.height} (${res.orientation || 'auto'})${qualityTag}`,
+          below1080p: below,
+          durationSeconds: res.durationSeconds,
+          totalVideoFrames: res.totalVideoFrames,
+          droppedVideoFrames: res.droppedVideoFrames,
+          hdrDisplaySupported: res.hdrDisplaySupported,
+          timestampMs: Date.now()
+        }
+      }).catch(() => {});
+    }
   } else {
     $('publishedTelemetryNote').textContent = 'No active <video> element found on current TikTok tab.';
   }
@@ -944,6 +1000,71 @@ $('btnDownloadTranscoded')?.addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 });
 
+$('btnAuditIsobmff')?.addEventListener('click', async () => {
+  const target = preparedFile || currentFile;
+  if (!target) {
+    $('processingStatusLog').textContent = 'Select or process an MP4/MOV file first to audit ISOBMFF +faststart atoms.';
+    return;
+  }
+  try {
+    const audit = await inspectIsobmffFastStartAndConsistency(target);
+    const fsLabel = audit.fastStart ? '+faststart ACTIVE (moov before mdat)' : 'WARNING: moov trails mdat';
+    const smp = audit.sampleSummary
+      ? ` • ${audit.sampleSummary.sampleCount} samples (${audit.sampleSummary.width}x${audit.sampleSummary.height} ${audit.sampleSummary.codecEntry || ''})`
+      : '';
+    $('processingStatusLog').textContent = `ISOBMFF Audit: ${fsLabel}${smp}`;
+    if ($('webcodecsAuditResult')) {
+      $('webcodecsAuditResult').textContent = audit.issues.length
+        ? `Issues (${audit.issues.length}): ${audit.issues.join(' ')}`
+        : `Container Clean: ${audit.topBoxes.length} top-level boxes verified, zero out-of-range offsets.`;
+      $('webcodecsAuditResult').style.color = audit.issues.length ? 'var(--warn)' : 'var(--ok)';
+    }
+  } catch (err) {
+    $('processingStatusLog').textContent = `ISOBMFF Audit error: ${err.message}`;
+  }
+});
+
+document.querySelectorAll('.preset-pill-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const preset = btn.dataset.preset;
+    $('processingModeSelect').value = PROCESSING_MODES.CUSTOM;
+    if (preset === 'anti720p') {
+      $('customResolution').value = 'auto_4k';
+      $('customFps').value = '120';
+      $('customBitrateMbps').value = '100';
+      $('customBitrateExact').value = '80';
+      $('customCodec').value = 'h264';
+      if ($('pythonHdrMode')) $('pythonHdrMode').value = 'auto';
+    } else if (preset === 'safe1080') {
+      $('customResolution').value = 'auto_1080p';
+      $('customFps').value = '60';
+      $('customBitrateMbps').value = '35';
+      $('customBitrateExact').value = '28';
+      $('customCodec').value = 'h264';
+      if ($('pythonHdrMode')) $('pythonHdrMode').value = 'sdr';
+    } else if (preset === 'hdr10_4k') {
+      $('customResolution').value = 'auto_4k';
+      $('customFps').value = '60';
+      $('customBitrateMbps').value = '60';
+      $('customBitrateExact').value = '65';
+      $('customCodec').value = 'hevc';
+      if ($('pythonHdrMode')) $('pythonHdrMode').value = 'hdr10';
+    } else if (preset === 'extreme8k') {
+      $('customResolution').value = 'auto_8k';
+      $('customFps').value = '240';
+      $('customBitrateMbps').value = '160';
+      $('customBitrateExact').value = '160';
+      $('customCodec').value = 'hevc';
+      if ($('pythonHdrMode')) $('pythonHdrMode').value = 'auto';
+    }
+    updateProcessingModeUi();
+    saveSettings().catch(() => {});
+  });
+});
+
+$('pythonHwAccel')?.addEventListener('change', () => updateProcessingModeUi());
+$('pythonHdrMode')?.addEventListener('change', () => updateProcessingModeUi());
+
 $('btnProbePython')?.addEventListener('click', checkPythonBridgeStatus);
 
 $('btnRunPythonEncode')?.addEventListener('click', async () => {
@@ -953,19 +1074,45 @@ $('btnRunPythonEncode')?.addEventListener('click', async () => {
   }
   const opts = getCustomOptions();
   $('btnRunPythonEncode').disabled = true;
+  $('pythonProgressWrap')?.classList.remove('hidden');
+  if ($('pythonProgressFill')) $('pythonProgressFill').style.width = '2%';
+  if ($('pythonProgressText')) $('pythonProgressText').textContent = '2%';
+  if ($('pythonProgressMeta')) $('pythonProgressMeta').textContent = 'Uploading to local 127.0.0.1:8765...';
   $('pythonBridgeStatus').textContent = 'Sending job to local Python FFmpeg worker (127.0.0.1:8765)...';
   try {
+    let pyResStr = opts.resolution;
+    if (pyResStr === 'source' || /^auto_/i.test(pyResStr)) {
+      const dims = resolveTargetDimensions(pyResStr === 'source' ? 'auto_4k' : pyResStr, currentMeta?.width, currentMeta?.height);
+      pyResStr = `${dims.width}x${dims.height}`;
+    }
     const res = await transcodeViaPythonCompanion({
       file: currentFile,
-      resolution: opts.resolution === 'source' ? '2160x3840' : opts.resolution,
+      resolution: pyResStr,
       fps: opts.fps,
       bitrateMbps: opts.bitrateMbps,
-      codec: opts.codec
+      codec: opts.codec,
+      hdrMode: $('pythonHdrMode')?.value || 'auto',
+      hwAccel: $('pythonHwAccel')?.value || 'auto',
+      onProgress: (prog) => {
+        const pct = Math.max(0, Math.min(100, Math.round(Number(prog.percent || 0))));
+        if ($('pythonProgressFill')) $('pythonProgressFill').style.width = `${pct}%`;
+        if ($('pythonProgressText')) $('pythonProgressText').textContent = `${pct}%`;
+        if ($('pythonProgressMeta')) {
+          $('pythonProgressMeta').textContent = `${prog.status || 'running'} • ${prog.fps ? `${prog.fps}fps` : ''} ${prog.speed || ''}`.trim();
+        }
+      }
     });
     preparedFile = res.outputFile;
     preparedMeta = res.actualMeta;
     const integrity = await computeFileIntegrity(preparedFile);
     preparedHash = integrity.sha256;
+    processingHistory.unshift({
+      mode: 'python_ffmpeg_companion',
+      timestamp: new Date().toISOString(),
+      originalSize: currentFile.size,
+      processedSize: preparedFile.size,
+      operation: `Python FFmpeg ${preparedMeta.width}x${preparedMeta.height} @ ${preparedMeta.fps}fps`
+    });
     $('btnDownloadTranscoded')?.classList.remove('hidden');
     $('pythonBridgeStatus').textContent = `Python FFmpeg Complete (${res.audit.passed ? 'PASS' : 'CHECK'}): ${res.audit.summary}`;
     renderAllViews();
@@ -974,6 +1121,37 @@ $('btnRunPythonEncode')?.addEventListener('click', async () => {
     $('pythonBridgeStatus').textContent = `Python Bridge failed: ${err.message}`;
   } finally {
     $('btnRunPythonEncode').disabled = false;
+  }
+});
+
+$('btnRunPythonRemux')?.addEventListener('click', async () => {
+  if (!currentFile) {
+    $('pythonBridgeStatus').textContent = 'Select a video file first to run Python FFmpeg lossless remux.';
+    return;
+  }
+  $('btnRunPythonRemux').disabled = true;
+  $('pythonBridgeStatus').textContent = 'Running FFmpeg lossless -c copy -movflags +faststart remux on :8765...';
+  try {
+    const res = await remuxViaPythonCompanion({ file: currentFile });
+    preparedFile = res.outputFile;
+    preparedMeta = res.actualMeta;
+    const integrity = await computeFileIntegrity(preparedFile);
+    preparedHash = integrity.sha256;
+    processingHistory.unshift({
+      mode: 'python_lossless_remux',
+      timestamp: new Date().toISOString(),
+      originalSize: currentFile.size,
+      processedSize: preparedFile.size,
+      operation: 'Python FFmpeg Lossless Stream Copy (+faststart MP4)'
+    });
+    $('btnDownloadTranscoded')?.classList.remove('hidden');
+    $('pythonBridgeStatus').textContent = `Python Lossless Remux ready: ${preparedFile.name} (${formatBytes(preparedFile.size)}).`;
+    renderAllViews();
+    updateChunkPlanSummary();
+  } catch (err) {
+    $('pythonBridgeStatus').textContent = `Python Remux failed: ${err.message}`;
+  } finally {
+    $('btnRunPythonRemux').disabled = false;
   }
 });
 
@@ -1289,6 +1467,181 @@ $('btnVerifyHandoff').addEventListener('click', async () => {
   }
 });
 
+async function saveAndroidBridgeUrl(rawUrl) {
+  if (!api?.storage?.local) return;
+  try {
+    await new Promise((resolve) => {
+      const maybe = api.storage.local.set({ [ANDROID_BRIDGE_URL_STORAGE_KEY]: rawUrl }, () => resolve());
+      if (maybe && typeof maybe.then === 'function') maybe.then(resolve).catch(resolve);
+    });
+  } catch {
+    // Ignore storage write error
+  }
+}
+
+async function loadAndroidBridgeUrl() {
+  if (!api?.storage?.local) return '';
+  try {
+    const data = await new Promise((resolve) => {
+      const maybe = api.storage.local.get(ANDROID_BRIDGE_URL_STORAGE_KEY, (r) => resolve(r || {}));
+      if (maybe && typeof maybe.then === 'function') maybe.then((r) => resolve(r || {})).catch(() => resolve({}));
+    });
+    return data?.[ANDROID_BRIDGE_URL_STORAGE_KEY] || '';
+  } catch {
+    return '';
+  }
+}
+
+async function connectToAndroidBridge(silent = false) {
+  const rawUrl = $('androidBridgeUrlInput')?.value?.trim() || '';
+  const pill = $('androidBridgePill');
+  const statusEl = $('androidBridgeStatus');
+  if (!rawUrl) {
+    if (pill) {
+      pill.textContent = 'DISCONNECTED';
+      pill.className = 'score-pill warn';
+    }
+    if (!silent && statusEl) {
+      statusEl.textContent = 'Paste the Localhost Bridge URL copied from TMXManager first.';
+    }
+    return null;
+  }
+
+  try {
+    const [probe, devTel, queueRes] = await Promise.all([
+      probeAndroidBridge({ rawUrl }),
+      fetchAndroidDeviceTelemetry({ rawUrl }).catch(() => null),
+      fetchAndroidBridgeQueue({ rawUrl }).catch(() => ({ items: [] }))
+    ]);
+    await saveAndroidBridgeUrl(rawUrl);
+    if (pill) {
+      pill.textContent = `CONNECTED :${probe.connection.port}`;
+      pill.className = 'score-pill';
+    }
+    if ($('androidDeviceRow')) {
+      $('androidDeviceRow').classList.remove('hidden');
+    }
+    if ($('androidDeviceTelemetry')) {
+      $('androidDeviceTelemetry').textContent = devTel?.ok
+        ? `${devTel.socModel || 'Android'} • Thermal ${devTel.thermalStatus || 'NONE'} • HW Enc ${devTel.hardwareEncodersCount ?? '?'}`
+        : `Android Loopback :${probe.connection.port}`;
+    }
+    const qSel = $('androidQueueSelect');
+    if (qSel) {
+      const items = Array.isArray(queueRes?.items) ? queueRes.items : [];
+      qSel.innerHTML = '<option value="">Active Selected / Master</option>';
+      for (const item of items) {
+        const opt = document.createElement('option');
+        opt.value = item.id;
+        opt.textContent = `${item.fileName} (${formatBytes(item.byteLength || 0)})`;
+        qSel.appendChild(opt);
+      }
+    }
+
+    const m = probe.manifest;
+    if (statusEl) {
+      if (m?.hasMedia) {
+        const resInfo = m.width && m.height ? `${m.width}x${m.height} (${m.orientation || 'auto'})` : 'Ready';
+        const shaShort = m.sha256 ? `${m.sha256.slice(0, 12)}...` : 'unhashed';
+        statusEl.textContent = `Paired with TMXManager: ${m.fileName} (${formatBytes(m.byteLength || 0)}) • ${resInfo} • SHA ${shaShort}`;
+      } else {
+        statusEl.textContent = `Connected to TMXManager (${sanitizeBridgeUrlForDisplay(rawUrl)}), waiting for video selection.`;
+      }
+    }
+    if (m?.hasMedia && $('handoffJsonInput')) {
+      $('handoffJsonInput').value = JSON.stringify(m, null, 2);
+    }
+    return probe;
+  } catch (err) {
+    if (pill) {
+      pill.textContent = 'OFFLINE';
+      pill.className = 'score-pill error';
+    }
+    if (!silent && statusEl) {
+      statusEl.textContent = err.message || 'Could not reach Android Localhost Bridge.';
+    }
+    return null;
+  }
+}
+
+$('btnConnectAndroidBridge')?.addEventListener('click', () => {
+  connectToAndroidBridge(false);
+});
+
+$('btnPullAndroidVideo')?.addEventListener('click', async () => {
+  const rawUrl = $('androidBridgeUrlInput')?.value?.trim() || '';
+  const itemId = $('androidQueueSelect')?.value || null;
+  const statusEl = $('androidBridgeStatus');
+  const progWrap = $('androidPullProgressWrap');
+  const progFill = $('androidPullProgressFill');
+  const progText = $('androidPullProgressText');
+  const progBytes = $('androidPullBytesText');
+  if (!rawUrl) {
+    if (statusEl) statusEl.textContent = 'Paste the Localhost Bridge URL from TMXManager first.';
+    return;
+  }
+
+  try {
+    parseAndroidBridgeUrl(rawUrl);
+    await saveAndroidBridgeUrl(rawUrl);
+    $('btnPullAndroidVideo').disabled = true;
+    progWrap?.classList.remove('hidden');
+    if (statusEl) statusEl.textContent = 'Streaming prepared master from Android app over 127.0.0.1...';
+
+    const pulled = await pullVideoFromAndroidBridge({
+      rawUrl,
+      itemId,
+      onProgress: ({ loadedBytes, totalBytes, percent, bytesPerSecond }) => {
+        if (progFill) progFill.style.width = `${percent}%`;
+        if (progText) progText.textContent = `${percent}%`;
+        const speedStr = bytesPerSecond ? ` • ${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s` : '';
+        if (progBytes) progBytes.textContent = `${formatBytes(loadedBytes)} / ${formatBytes(totalBytes)}${speedStr}`;
+      }
+    });
+
+    await handleFileSelected(pulled.file);
+    if (statusEl) {
+      statusEl.textContent = `Pulled & SHA-256 Verified: ${pulled.file.name} (${formatBytes(pulled.file.size)}). Ready to push to TikTok Studio.`;
+    }
+    if ($('androidBridgePill')) {
+      $('androidBridgePill').textContent = 'PULLED OK';
+      $('androidBridgePill').className = 'score-pill';
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Pull failed: ${err.message || err}`;
+  } finally {
+    $('btnPullAndroidVideo').disabled = false;
+  }
+});
+
+$('btnAttachPulledToStudio')?.addEventListener('click', async () => {
+  const rawUrl = $('androidBridgeUrlInput')?.value?.trim() || '';
+  const statusEl = $('androidBridgeStatus');
+  if (!rawUrl) {
+    if (statusEl) statusEl.textContent = 'Connect the Android Localhost Bridge URL first.';
+    return;
+  }
+  await saveAndroidBridgeUrl(rawUrl);
+  const tab = await queryActiveTab();
+  const isUploadTab = tab?.url && /^https:\/\/(www\.)?tiktok\.com\/tiktokstudio\/upload\/?(\?.*)?$/i.test(tab.url);
+  if (!isUploadTab || tab?.id == null) {
+    if (statusEl) statusEl.textContent = 'Open TikTok Studio (/tiktokstudio/upload) tab first, then tap Push to Studio Tab.';
+    return;
+  }
+  if (statusEl) statusEl.textContent = 'Instructing TikTok Studio tab to pull & lock master bytes into Raw Tunnel...';
+  const res = await sendTabMessage(tab.id, { type: 'TMX_PULL_FROM_ANDROID', bridgeUrl: rawUrl });
+  if (res?.ok) {
+    if (statusEl) statusEl.textContent = `Attached ${res.fileName || 'master'} (${formatBytes(res.byteLength || 0)}) directly on /tiktokstudio/upload.`;
+  } else {
+    if (statusEl) statusEl.textContent = res?.error || 'Could not pull inside TikTok Studio tab. Try Pull Video in the page HUD.';
+  }
+});
+
 await runCapabilityAndFfmpegProbe();
 await refreshBackgroundSession();
 await detectActiveTikTokTab(false);
+const savedBridgeUrl = await loadAndroidBridgeUrl();
+if (savedBridgeUrl && $('androidBridgeUrlInput')) {
+  $('androidBridgeUrlInput').value = savedBridgeUrl;
+  connectToAndroidBridge(true).catch(() => {});
+}

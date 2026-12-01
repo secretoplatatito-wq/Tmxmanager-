@@ -565,7 +565,12 @@ class LocalTranscodeEngine(
                         }
                         if (!timedOut) {
                             val ptsNs = decInfo.presentationTimeUs * 1000L
-                            egl.renderOesFrame(width, height, gain, ptsNs)
+                            val (dispW, dispH) = CompatibilityAndHdrAnalyzer.effectiveDisplayDimensions(
+                                source.width,
+                                source.height,
+                                source.rotationDegrees
+                            )
+                            egl.renderOesFrame(width, height, gain, ptsNs, dispW, dispH)
                             frameCount++
                         }
                     }
@@ -923,25 +928,7 @@ class LocalTranscodeEngine(
     }
 
     private fun resolveDimensions(source: MediaInspectionResult, config: TranscodeConfig): Pair<Int, Int> {
-        val rawW: Int
-        val rawH: Int
-        when (config.resolutionTarget) {
-            ResolutionTarget.SOURCE -> {
-                rawW = if (source.width > 0) source.width else 1920
-                rawH = if (source.height > 0) source.height else 1080
-            }
-            ResolutionTarget.CUSTOM -> {
-                rawW = config.customWidth
-                rawH = config.customHeight
-            }
-            else -> {
-                rawW = config.resolutionTarget.width ?: 1920
-                rawH = config.resolutionTarget.height ?: 1080
-            }
-        }
-        val alignedW = (rawW / 16).coerceAtLeast(8) * 16
-        val alignedH = (rawH / 16).coerceAtLeast(8) * 16
-        return alignedW to alignedH
+        return CompatibilityAndHdrAnalyzer.resolveOrientedDimensions(source, config)
     }
 
     private fun selectEncoder(

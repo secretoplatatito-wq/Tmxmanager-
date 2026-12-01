@@ -13,6 +13,9 @@ import { inspectBinaryMediaHeader, verifyMediaTargetMatch } from './bridge-engin
 
 export const RESOLUTION_PRESETS = Object.freeze({
   source: { label: 'Source (Keep Original)', width: null, height: null },
+  auto_1080p: { label: 'Auto 1080p (Match Orientation)', shortEdge: 1080 },
+  auto_4k: { label: 'Auto 4K (Match Orientation)', shortEdge: 2160 },
+  auto_8k: { label: 'Auto 8K (Match Orientation)', shortEdge: 4320 },
   '1080x1920': { label: '1080x1920 (Full HD 9:16)', width: 1080, height: 1920 },
   '1920x1080': { label: '1920x1080 (Full HD 16:9)', width: 1920, height: 1080 },
   '2160x3840': { label: '2160x3840 (4K UHD 9:16)', width: 2160, height: 3840 },
@@ -30,19 +33,63 @@ const CODEC_STRINGS = Object.freeze({
   av1: ['av01.0.19M.08', 'av01.0.13M.08', 'av01.0.08M.08']
 });
 
-export function resolveTargetDimensions(preset, sourceWidth, sourceHeight) {
+export function detectOrientationLabel(width, height) {
+  const w = Number(width || 0);
+  const h = Number(height || 0);
+  if (w <= 0 || h <= 0) return 'unknown';
+  if (h > w) return 'portrait';
+  if (w > h) return 'landscape';
+  return 'square';
+}
+
+export function resolveTargetDimensions(preset, sourceWidth, sourceHeight, { autoMatchOrientation = false } = {}) {
+  const srcW = Number(sourceWidth || 1080);
+  const srcH = Number(sourceHeight || 1920);
+  const isPortrait = srcH > srcW;
+  const isLandscape = srcW > srcH;
+
+  const scaleToShortEdge = (shortEdge) => {
+    const aspect = isPortrait
+      ? (srcH / Math.max(1, srcW))
+      : isLandscape
+        ? (srcW / Math.max(1, srcH))
+        : 1;
+    if (isPortrait) {
+      const w = shortEdge - (shortEdge % 2);
+      const rawH = Math.round(shortEdge * aspect);
+      return { width: w, height: rawH - (rawH % 2) };
+    }
+    if (isLandscape) {
+      const h = shortEdge - (shortEdge % 2);
+      const rawW = Math.round(shortEdge * aspect);
+      return { width: rawW - (rawW % 2), height: h };
+    }
+    const sq = shortEdge - (shortEdge % 2);
+    return { width: sq, height: sq };
+  };
+
+  if (preset && RESOLUTION_PRESETS[preset]?.shortEdge) {
+    return scaleToShortEdge(RESOLUTION_PRESETS[preset].shortEdge);
+  }
+
   if (preset && preset !== 'source' && RESOLUTION_PRESETS[preset]?.width) {
-    return {
-      width: RESOLUTION_PRESETS[preset].width,
-      height: RESOLUTION_PRESETS[preset].height
-    };
+    let w = RESOLUTION_PRESETS[preset].width;
+    let h = RESOLUTION_PRESETS[preset].height;
+    if (autoMatchOrientation && ((isPortrait && w > h) || (isLandscape && h > w))) {
+      [w, h] = [h, w];
+    }
+    return { width: w, height: h };
   }
   if (preset && /^\d+x\d+$/.test(preset)) {
-    const [w, h] = preset.split('x').map(Number);
+    let [w, h] = preset.split('x').map(Number);
+    if (autoMatchOrientation && ((isPortrait && w > h) || (isLandscape && h > w))) {
+      [w, h] = [h, w];
+    }
     if (w > 0 && h > 0) return { width: w - (w % 2), height: h - (h % 2) };
   }
-  const w = Math.max(2, (sourceWidth || 1080) - ((sourceWidth || 1080) % 2));
-  const h = Math.max(2, (sourceHeight || 1920) - ((sourceHeight || 1920) % 2));
+  // Never silently downscale <1080p when source is valid unless explicit preset picked
+  const w = Math.max(2, srcW - (srcW % 2));
+  const h = Math.max(2, srcH - (srcH % 2));
   return { width: w, height: h };
 }
 

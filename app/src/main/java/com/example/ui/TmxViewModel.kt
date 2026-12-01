@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AiAdvisorRepository
 import com.example.data.OfflineLocalAdvisorRepository
 import com.example.data.SettingsRepository
+import com.example.engine.BridgeServerMediaSnapshot
 import com.example.engine.CompatibilityAndHdrAnalyzer
 import com.example.engine.DeviceCapabilityDetector
 import com.example.engine.DiagnosticsRunner
@@ -15,6 +16,8 @@ import com.example.engine.ExtensionPackager
 import com.example.engine.FfmpegCommandBuilder
 import com.example.engine.ImageLabEngine
 import com.example.engine.LocalTranscodeEngine
+import com.example.engine.LocalhostBridgeServer
+import com.example.engine.LocalhostBridgeUiState
 import com.example.engine.MediaInspector
 import com.example.engine.TmxTerminalEngine
 import com.example.engine.UploadManagerEngine
@@ -144,6 +147,19 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _extensionHashInfo = MutableStateFlow("Calculating...")
     val extensionHashInfo: StateFlow<String> = _extensionHashInfo.asStateFlow()
+
+    private val _localhostBridgeState = MutableStateFlow(LocalhostBridgeUiState())
+    val localhostBridgeState: StateFlow<LocalhostBridgeUiState> = _localhostBridgeState.asStateFlow()
+
+    private val localhostBridgeServer = LocalhostBridgeServer(
+        context = application.applicationContext,
+        mediaProvider = { buildBridgeMediaSnapshot() },
+        onStateChanged = { st -> _localhostBridgeState.value = st },
+        onFeedbackReceived = { fb ->
+            val dims = if (fb.width != null && fb.height != null) "${fb.width}x${fb.height}" else "Live"
+            _extensionStatusMessage.value = "Extension [${fb.route}]: ${fb.statusLabel} ($dims)"
+        }
+    )
 
     val validationResult: StateFlow<ConfigValidationResult> = combine(
         _config,
@@ -529,8 +545,96 @@ class TmxViewModel(application: Application) : AndroidViewModel(application) {
             put("byteLength", size)
             put("sha256", sha)
             put("hdrSummary", completed?.hdrPreservedOrApplied ?: media?.hdrFormat ?: "SDR")
+            localhostBridgeServer.getPairingUrl()?.let { put("localhostBridgeUrl", it) }
             put("generatedAtMs", System.currentTimeMillis())
         }.toString(2)
+    }
+
+    private fun buildBridgeMediaSnapshot(): BridgeServerMediaSnapshot {
+        val media = _selectedMedia.value
+        val completed = (_jobState.value as? TranscodeJobState.Completed)?.report
+        if (completed != null) {
+            val f = File(completed.outputFilePath)
+            if (f.exists()) {
+                return BridgeServerMediaSnapshot(
+                    hasMedia = true,
+                    fileName = completed.outputDisplayName,
+                    mimeType = "video/mp4",
+                    byteLength = f.length(),
+                    sha256Hex = completed.sha256Hex,
+                    width = completed.outputWidth,
+                    height = completed.outputHeight,
+                    fps = completed.outputFps.toDouble(),
+                    hdrSummary = completed.hdrPreservedOrApplied,
+                    file = f,
+                    uri = null
+                )
+            }
+        }
+        if (media != null) {
+            val (dispW, dispH) = CompatibilityAndHdrAnalyzer.effectiveDisplayDimensions(
+                media.width,
+                media.height,
+                media.rotationDegrees
+            )
+            return BridgeServerMediaSnapshot(
+                hasMedia = true,
+                fileName = media.displayName,
+                mimeType = media.mimeType.ifBlank { "video/mp4" },
+                byteLength = media.fileSizeBytes,
+                sha256Hex = media.sha256Hex,
+                width = dispW,
+                height = dispH,
+                fps = media.fps?.toDouble(),
+                hdrSummary = media.hdrFormat ?: "SDR",
+                file = null,
+                uri = media.uri
+            )
+        }
+        return BridgeServerMediaSnapshot(
+            hasMedia = false,
+            fileName = null,
+            mimeType = "video/mp4",
+            byteLength = 0L,
+            sha256Hex = null,
+            width = 0,
+            height = 0,
+            fps = null,
+            hdrSummary = "None",
+            file = null,
+            uri = null
+        )
+    }
+
+    fun startLocalhostBridge() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                localhostBridgeServer.start()
+            }.onSuccess { st ->
+                _extensionStatusMessage.value = "Localhost Bridge live on 127.0.0.1:${st.port}. Copy link and paste into extension."
+            }.onFailure { err ->
+                _extensionStatusMessage.value = "Failed to start localhost bridge: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    fun stopLocalhostBridge() {
+        viewModelScope.launch(Dispatchers.IO) {
+            localhostBridgeServer.stop()
+            _extensionStatusMessage.value = "Localhost Bridge stopped."
+        }
+    }
+
+    fun rotateLocalhostBridgeToken() {
+        viewModelScope.launch(Dispatchers.IO) {
+            localhostBridgeServer.rotateToken()
+            _extensionStatusMessage.value = "Rotated session token. Copy the updated localhost link."
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        localhostBridgeServer.shutdown()
     }
 
     fun saveCompletedOutputToUri(destinationUri: Uri) {

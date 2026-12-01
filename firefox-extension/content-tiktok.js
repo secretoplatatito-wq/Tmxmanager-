@@ -9,7 +9,9 @@
   if (!api?.runtime) return;
 
   const SETTINGS_KEY = 'tmx_bridge_settings';
+  const ANDROID_URL_KEY = 'tmx_android_bridge_url';
   const UPLOAD_ROUTE_RE = /^\/tiktokstudio\/upload\/?$/i;
+  const CONTENT_ROUTE_RE = /^\/tiktokstudio\/content(\/.*)?$/i;
 
   let isTopWindow = true;
   try {
@@ -29,6 +31,7 @@
   let lastVerifiedHash = null;
   let lastInspectedMeta = null;
   let lastObservedProgress = null;
+  let postGateManualUnlock = false;
   let hudCollapsed = true;
   let activeHudTab = 'bridge';
   let isBridgeDispatchingChange = false;
@@ -38,6 +41,10 @@
   let topbarShadow = null;
   let hudHost = null;
   let hudShadow = null;
+  let contentHudHost = null;
+  let contentHudShadow = null;
+  let contentHudCollapsed = false;
+  let lastContentScanResults = [];
   let activityBuffer = [];
   let networkBuffer = [];
   let transferredBytesAccum = 0;
@@ -53,6 +60,10 @@
 
   function isExactUploadRoute() {
     return isTikTokHost() && UPLOAD_ROUTE_RE.test(location.pathname || '/');
+  }
+
+  function isContentInspectorRoute() {
+    return isTikTokHost() && CONTENT_ROUTE_RE.test(location.pathname || '/');
   }
 
   function isDesktopEnvironment() {
@@ -116,20 +127,49 @@
     if (bridgeModulesPromise) return bridgeModulesPromise;
     bridgeModulesPromise = (async () => {
       try {
-        const [engine, diag, webcodecs, pyBridge, muxer, ffmpeg] = await Promise.all([
+        const [engine, diag, webcodecs, pyBridge, muxer, ffmpeg, androidBridge] = await Promise.all([
           import(api.runtime.getURL('bridge-engine.js')),
           import(api.runtime.getURL('diagnostics-engine.js')),
           import(api.runtime.getURL('webcodecs-engine.js')).catch(() => null),
           import(api.runtime.getURL('python-bridge.js')).catch(() => null),
           import(api.runtime.getURL('mp4-muxer.js')).catch(() => null),
-          import(api.runtime.getURL('ffmpeg-bridge.js')).catch(() => null)
+          import(api.runtime.getURL('ffmpeg-bridge.js')).catch(() => null),
+          import(api.runtime.getURL('android-bridge-client.js')).catch(() => null)
         ]);
-        return { engine, diag, webcodecs, pyBridge, muxer, ffmpeg };
+        return { engine, diag, webcodecs, pyBridge, muxer, ffmpeg, androidBridge };
       } catch {
         return null;
       }
     })();
     return bridgeModulesPromise;
+  }
+
+  async function getSavedAndroidBridgeUrl() {
+    try {
+      if (!api?.storage?.local) return '';
+      const res = await new Promise((resolve) => {
+        const maybe = api.storage.local.get(ANDROID_URL_KEY, (r) => resolve(r || {}));
+        if (maybe && typeof maybe.then === 'function') maybe.then((r) => resolve(r || {})).catch(() => resolve({}));
+      });
+      return res?.[ANDROID_URL_KEY] || '';
+    } catch {
+      return '';
+    }
+  }
+
+  async function forwardFeedbackToAndroid(payload) {
+    try {
+      const bridgeUrl = await getSavedAndroidBridgeUrl();
+      if (!bridgeUrl) return { ok: false, skipped: true };
+      const mods = await loadBridgeModules();
+      if (!mods?.androidBridge?.postFeedbackToAndroidBridge) return { ok: false, skipped: true };
+      return await mods.androidBridge.postFeedbackToAndroidBridge({
+        rawUrl: bridgeUrl,
+        feedback: payload
+      });
+    } catch {
+      return { ok: false };
+    }
   }
 
   function performMainWorldHandshake() {
@@ -412,8 +452,73 @@
     return showHudEnabled;
   }
 
-  function teardownHudAndTheme() {
+  function releaseAllPostGates() {
+    try {
+      const gated = document.querySelectorAll?.('[data-tmx-post-gated="true"]') || [];
+      for (const btn of gated) {
+        if (btn.getAttribute?.('data-tmx-gate-locked') === 'true') {
+          btn.disabled = false;
+        }
+        btn.removeAttribute?.('data-tmx-post-gated');
+        btn.removeAttribute?.('data-tmx-gate-locked');
+      }
+    } catch {
+      // Ignore release errors
+    }
+  }
+
+  function isUploadReadyForPost() {
+    if (postGateManualUnlock) return true;
+    if (!lastVerifiedFile) return false;
+    return transferredBytesAccum > 0 || (Number.isFinite(lastObservedProgress) && lastObservedProgress >= 100);
+  }
+
+  function enforcePostButtonGate() {
+    if (!isTopWindow || !isExactUploadRoute()) return;
+    try {
+      const ready = isUploadReadyForPost();
+      const buttons = document.querySelectorAll?.('button') || [];
+      for (const btn of buttons) {
+        if (hudHost?.contains?.(btn) || topbarHost?.contains?.(btn)) continue;
+        const e2e = (btn.getAttribute?.('data-e2e') || '').toLowerCase();
+        const label = (btn.textContent || '').trim();
+        const isPostBtn = /post|publish/.test(e2e) || /^(post|publish)$/i.test(label);
+        if (!isPostBtn) continue;
+
+        if (!ready) {
+          if (!btn.disabled) {
+            btn.disabled = true;
+            btn.setAttribute?.('data-tmx-gate-locked', 'true');
+          }
+          btn.setAttribute?.('data-tmx-post-gated', 'true');
+          btn.setAttribute?.(
+            'title',
+            'TMX Gate: Holding Post until file verification & upload transfer finish (override in TMX HUD).'
+          );
+        } else {
+          if (btn.getAttribute?.('data-tmx-gate-locked') === 'true') {
+            btn.disabled = false;
+          }
+          btn.removeAttribute?.('data-tmx-post-gated');
+          btn.removeAttribute?.('data-tmx-gate-locked');
+        }
+      }
+      const gateBtn = hudShadow?.getElementById?.('hudPostGateOverrideBtn');
+      if (gateBtn) {
+        gateBtn.textContent = postGateManualUnlock
+          ? 'Gate: OVERRIDDEN'
+          : ready
+            ? 'Gate: UNLOCKED'
+            : 'Gate: HOLDING (Override)';
+      }
+    } catch {
+      // Ignore DOM gate errors in restricted environments
+    }
+  }
+
+  function teardownUploadUiOnly() {
     applyScopedTheme(false);
+    releaseAllPostGates();
     if (hudHost) {
       hudHost.remove();
       hudHost = null;
@@ -424,6 +529,27 @@
       topbarHost = null;
       topbarShadow = null;
     }
+  }
+
+  function teardownContentInspectorOnly() {
+    if (contentHudHost) {
+      contentHudHost.remove();
+      contentHudHost = null;
+      contentHudShadow = null;
+    }
+    try {
+      const badges = document.querySelectorAll?.('[data-tmx-scan-badge="true"]') || [];
+      for (const b of badges) b.remove?.();
+      const marked = document.querySelectorAll?.('[data-tmx-scan-attached="true"]') || [];
+      for (const m of marked) m.removeAttribute?.('data-tmx-scan-attached');
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  function teardownHudAndTheme() {
+    teardownUploadUiOnly();
+    teardownContentInspectorOnly();
   }
 
   function ensureStudioTopbar() {
@@ -812,16 +938,28 @@
                 <button type="button" class="hud-btn" id="hudRescanBtn">Re-Scan</button>
                 <button type="button" class="hud-btn" id="hudCopyHashBtn" disabled>Copy SHA</button>
               </div>
+              <div class="hud-btn-row" style="grid-template-columns: repeat(2, 1fr);">
+                <button type="button" class="hud-btn" id="hudPullAndroidBtn">Pull Android (127.0.0.1)</button>
+                <button type="button" class="hud-btn" id="hudPostGateOverrideBtn">Gate: AUTO</button>
+              </div>
             </div>
 
             <div class="hud-pane ${activeHudTab === 'upscale' ? 'active' : ''}" id="hudPane-upscale">
+              <div class="hud-btn-row" id="hudPresetRow">
+                <button type="button" class="hud-btn" data-preset="anti720p" id="hudPresetAnti720">Anti-720p 4K</button>
+                <button type="button" class="hud-btn" data-preset="safe1080" id="hudPresetSafe1080">Safe 1080p</button>
+                <button type="button" class="hud-btn" data-preset="extreme8k" id="hudPresetExtreme8k">Extreme 8K</button>
+              </div>
               <div class="hud-grid">
                 <label class="hud-field">
                   <span>Upscale Target</span>
                   <select class="hud-select" id="hudTargetRes">
                     <option value="source">Keep Source</option>
+                    <option value="auto_1080p">Auto 1080p (Match)</option>
+                    <option value="auto_4k" selected>Auto 4K (Match)</option>
+                    <option value="auto_8k">Auto 8K (Match)</option>
                     <option value="1080x1920">1080×1920 (FHD 9:16)</option>
-                    <option value="2160x3840" selected>2160×3840 (4K 9:16)</option>
+                    <option value="2160x3840">2160×3840 (4K 9:16)</option>
                     <option value="3840x2160">3840×2160 (4K 16:9)</option>
                     <option value="4320x7680">4320×7680 (8K 9:16)</option>
                     <option value="7680x4320">7680×4320 (8K 16:9)</option>
@@ -878,6 +1016,8 @@
       const bypassRemuxBtn = hudShadow.getElementById?.('hudBypassRemuxBtn');
       const forgeAtomsBtn = hudShadow.getElementById?.('hudForgeAtomsBtn');
       const copyHashBtn = hudShadow.getElementById?.('hudCopyHashBtn');
+      const pullAndroidBtn = hudShadow.getElementById?.('hudPullAndroidBtn');
+      const gateOverrideBtn = hudShadow.getElementById?.('hudPostGateOverrideBtn');
 
       toggleBtn?.addEventListener('click', () => {
         hudCollapsed = !hudCollapsed;
@@ -889,14 +1029,52 @@
         btn.addEventListener('click', () => switchHudTab(btn.dataset?.tab || 'bridge'));
       });
 
+      const HUD_PRESET_MAP = {
+        anti720p: { res: 'auto_4k', fps: '120', bitrate: '80', codec: 'hevc', label: 'Anti-720p 4K • 120 FPS' },
+        safe1080: { res: 'auto_1080p', fps: '60', bitrate: '18', codec: 'h264', label: 'Safe 1080p • 60 FPS' },
+        extreme8k: { res: 'auto_8k', fps: '480', bitrate: '240', codec: 'hevc', label: 'Extreme 8K • 480 FPS' }
+      };
+      hudShadow.querySelectorAll?.('#hudPresetRow button')?.forEach((presetBtn) => {
+        presetBtn.addEventListener('click', () => {
+          const p = HUD_PRESET_MAP[presetBtn.dataset?.preset];
+          if (!p) return;
+          const resSel = hudShadow?.getElementById?.('hudTargetRes');
+          const fpsSel = hudShadow?.getElementById?.('hudTargetFps');
+          const brSel = hudShadow?.getElementById?.('hudTargetBitrate');
+          const codecSel = hudShadow?.getElementById?.('hudTargetCodec');
+          if (resSel) resSel.value = p.res;
+          if (fpsSel) fpsSel.value = p.fps;
+          if (brSel) brSel.value = p.bitrate;
+          if (codecSel) codecSel.value = p.codec;
+          hudShadow.querySelectorAll?.('#hudPresetRow button')?.forEach((b) => b.classList?.toggle('primary', b === presetBtn));
+          pushHudLog('info', `Loaded HUD preset: ${p.label} (${p.bitrate} Mbps ${p.codec.toUpperCase()}).`);
+        });
+      });
+
       rescanBtn?.addEventListener('click', () => {
         triggerFlushPipeline(false);
         unlockFileInputs(true);
+        enforcePostButtonGate();
         reportPageStatus(true);
       });
 
       attachBtn?.addEventListener('click', () => {
         shadowFileInput?.click();
+      });
+
+      pullAndroidBtn?.addEventListener('click', () => {
+        pullAndAttachFromAndroidBridge().catch(() => {});
+      });
+
+      gateOverrideBtn?.addEventListener('click', () => {
+        postGateManualUnlock = !postGateManualUnlock;
+        enforcePostButtonGate();
+        pushHudLog(
+          postGateManualUnlock ? 'warning' : 'info',
+          postGateManualUnlock
+            ? 'Post readiness gate manually overridden; TikTok Post button unlocked.'
+            : 'Post readiness gate restored to AUTO.'
+        );
       });
 
       shadowFileInput?.addEventListener('change', async (e) => {
@@ -978,11 +1156,64 @@
 
       document.body.appendChild(hudHost);
       renderHudConsole();
+      enforcePostButtonGate();
     } else if (hudShadow) {
       const shell = hudShadow.getElementById?.('hudShell');
       shell?.classList?.toggle('lite', mobileLiteMode);
+      enforcePostButtonGate();
     }
     return hudShadow;
+  }
+
+  async function pullAndAttachFromAndroidBridge(explicitUrl = null) {
+    const bridgeUrl = explicitUrl || (await getSavedAndroidBridgeUrl());
+    if (!bridgeUrl) {
+      pushHudLog('warning', 'No Android Localhost Bridge URL saved. Paste & Connect inside the extension popup first.');
+      await updateHud('NO BRIDGE URL', 'Paste TMXManager 127.0.0.1 pairing URL in extension popup first.', 'warn');
+      return { ok: false, error: 'No Android Localhost Bridge URL configured.' };
+    }
+    const mods = await loadBridgeModules();
+    if (!mods?.androidBridge?.pullVideoFromAndroidBridge) {
+      return { ok: false, error: 'Android bridge client module unavailable.' };
+    }
+    openKeepalive();
+    try {
+      const pullStartMs = Date.now();
+      await updateHud('PULLING...', 'Streaming prepared master from TMXManager 127.0.0.1...', 'ok', 'Verifying chunks & SHA-256...', 10);
+      const pulled = await mods.androidBridge.pullVideoFromAndroidBridge({
+        rawUrl: bridgeUrl,
+        onProgress: ({ percent, loadedBytes, totalBytes }) => {
+          const elapsedSec = Math.max(0.1, (Date.now() - pullStartMs) / 1000);
+          const mbpsRate = ((loadedBytes / (1024 * 1024)) / elapsedSec).toFixed(1);
+          const fill = hudShadow?.getElementById?.('hudProgressFill');
+          const sub = hudShadow?.getElementById?.('hudSubMeta');
+          if (fill) fill.style.width = `${percent}%`;
+          if (sub) sub.textContent = `Android 127.0.0.1 Pull: ${formatBytesLocal(loadedBytes)} / ${formatBytesLocal(totalBytes)} (${percent}% • ${mbpsRate} MB/s)`;
+        }
+      });
+      await inspectPageSelectedFile(pulled.file, 'tmx-android-localhost');
+      const attached = await attachFileToUploadInput(findBestUploadInput(), pulled.file);
+      await forwardFeedbackToAndroid({
+        route: '/tiktokstudio/upload',
+        eventType: attached ? 'PULLED_AND_ATTACHED' : 'PULLED_AWAITING_INPUT',
+        statusLabel: attached ? 'ATTACHED' : 'PULLED',
+        message: `${pulled.file.name} (${formatBytesLocal(pulled.file.size)}) verified via 127.0.0.1`,
+        byteLength: pulled.file.size,
+        width: lastInspectedMeta?.width || null,
+        height: lastInspectedMeta?.height || null,
+        fps: lastInspectedMeta?.fps || null,
+        fileName: pulled.file.name,
+        sha256: pulled.integrity?.sha256 || null,
+        timestampMs: Date.now()
+      });
+      return { ok: true, attached, fileName: pulled.file.name, byteLength: pulled.file.size };
+    } catch (err) {
+      pushHudLog('error', `Android Bridge pull failed: ${err?.message || err}`);
+      await updateHud('PULL ERROR', err?.message || 'Could not pull from 127.0.0.1', 'error');
+      return { ok: false, error: err?.message || 'Pull failed' };
+    } finally {
+      closeKeepalive();
+    }
   }
 
   async function updateHud(badgeText, bodyText, statusKind = 'ok', subMetaText = null, progressPct = null) {
@@ -1236,6 +1467,22 @@
         null,
         observedPercent
       );
+      if (observedPercent >= 100) {
+        forwardFeedbackToAndroid({
+          route: '/tiktokstudio/upload',
+          eventType: 'UPLOAD_COMPLETE_100',
+          statusLabel: 'UPLOAD_100',
+          message: `Observed 100% upload on /tiktokstudio/upload (${formatBytesLocal(transferredBytesAccum || lastVerifiedFile?.size || 0)})`,
+          fileName: lastVerifiedFile?.name || null,
+          byteLength: lastVerifiedFile?.size || null,
+          width: lastInspectedMeta?.width || null,
+          height: lastInspectedMeta?.height || null,
+          fps: lastInspectedMeta?.fps || null,
+          transferredBytes: transferredBytesAccum,
+          sha256: lastVerifiedHash,
+          timestampMs: Date.now()
+        }).catch(() => {});
+      }
       sendMessageSafe({
         type: 'TMX_UPLOAD_STATE_OBSERVED',
         uploadStatus: state,
@@ -1245,11 +1492,312 @@
           : null
       });
     }
+    enforcePostButtonGate();
+  }
+
+  function computeCompactAspectRatio(w, h) {
+    if (!w || !h) return 'unknown';
+    const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+    const g = gcd(w, h);
+    return `${Math.round(w / g)}:${Math.round(h / g)}`;
+  }
+
+  function exportContentScanReport(format = 'json') {
+    const rows = Array.isArray(lastContentScanResults) ? lastContentScanResults : [];
+    const payload = format === 'csv'
+      ? [
+          'index,width,height,aspectRatio,orientation,qualityStatus,below1080p,durationSeconds,estimatedFps,estimatedBitrateMbps,resourceBytes,droppedVideoFrames,sourceHost',
+          ...rows.map((r) => [
+            r.index,
+            r.width ?? '',
+            r.height ?? '',
+            r.aspectRatio ?? '',
+            r.orientation ?? '',
+            r.qualityStatus ?? '',
+            r.below1080p ? 'true' : 'false',
+            r.durationSeconds ?? '',
+            r.estimatedFps ?? '',
+            r.estimatedBitrateMbps ?? '',
+            r.resourceBytes ?? '',
+            r.droppedVideoFrames ?? '',
+            JSON.stringify(r.sourceHost ?? '')
+          ].join(','))
+        ].join('\n')
+      : JSON.stringify({
+          exportedAt: new Date().toISOString(),
+          route: location.origin + location.pathname,
+          scannedCount: rows.length,
+          below1080pCount: rows.filter((r) => r.below1080p).length,
+          streams: rows
+        }, null, 2);
+
+    try {
+      const mime = format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8';
+      const blob = new Blob([payload], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tmx-content-scan-${Date.now()}.${format}`;
+      a.click?.();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch {
+      // Fallback ignored in restricted sandboxes
+    }
+    return payload;
+  }
+
+  function measureVideoElementMetrics(videoEl, index = 0) {
+    const w = Number(videoEl?.videoWidth || 0);
+    const h = Number(videoEl?.videoHeight || 0);
+    const orientation = w <= 0 || h <= 0 ? 'unknown' : h > w ? 'portrait' : w > h ? 'landscape' : 'square';
+    const aspectRatio = computeCompactAspectRatio(w, h);
+    const minEdge = Math.min(w, h);
+    const below1080p = w > 0 && h > 0 && minEdge < 1080;
+    const duration = Number.isFinite(videoEl?.duration) ? Number(videoEl.duration.toFixed(2)) : null;
+    const quality = typeof videoEl?.getVideoPlaybackQuality === 'function' ? videoEl.getVideoPlaybackQuality() : null;
+    const totalFrames = quality?.totalVideoFrames ?? null;
+    const droppedFrames = quality?.droppedVideoFrames ?? null;
+    const elapsedSec = Number.isFinite(videoEl?.currentTime) && videoEl.currentTime > 0.5 ? videoEl.currentTime : null;
+    const estimatedFps = totalFrames != null && elapsedSec
+      ? Number((totalFrames / elapsedSec).toFixed(1))
+      : null;
+    const hdrDisplaySupported =
+      typeof window.matchMedia === 'function' && window.matchMedia('(dynamic-range: high)').matches;
+
+    let srcHost = null;
+    let resourceBytes = null;
+    try {
+      const srcUrl = videoEl?.currentSrc || videoEl?.src || '';
+      if (srcUrl) {
+        srcHost = new URL(srcUrl, location.origin).hostname;
+        const entries = globalThis.performance?.getEntriesByType?.('resource') || [];
+        const matched = entries.find((e) => e?.name && srcUrl.includes(e.name.split('?')[0]));
+        if (matched) {
+          resourceBytes = matched.transferSize || matched.encodedBodySize || null;
+        }
+      }
+    } catch {
+      // Ignore URL/ResourceTiming read error
+    }
+
+    const estimatedBitrateMbps = resourceBytes && duration && duration > 0
+      ? Number((((resourceBytes * 8) / duration) / 1_000_000).toFixed(2))
+      : null;
+
+    return {
+      index: index + 1,
+      width: w || null,
+      height: h || null,
+      aspectRatio,
+      orientation,
+      below1080p,
+      qualityStatus: w <= 0 ? 'UNLOADED' : below1080p ? 'BELOW_1080P' : 'HD_1080P_PLUS',
+      durationSeconds: duration,
+      totalVideoFrames: totalFrames,
+      droppedVideoFrames: droppedFrames,
+      estimatedFps,
+      estimatedBitrateMbps,
+      hdrDisplaySupported,
+      resourceBytes,
+      sourceHost: srcHost
+    };
+  }
+
+  function renderContentInspectorResults(results, feedbackSent = false) {
+    if (!contentHudShadow) return;
+    const list = contentHudShadow.getElementById?.('inspectorList');
+    const summary = contentHudShadow.getElementById?.('inspectorSummary');
+    if (summary) {
+      const flagged = results.filter((r) => r.below1080p).length;
+      const synced = feedbackSent ? ' • Synced to TMXManager' : '';
+      summary.textContent = results.length
+        ? `Scanned ${results.length} stream(s) • ${flagged} below 1080p${synced}`
+        : 'No <video> streams rendered yet. Play or open a video row to scan.';
+    }
+    if (!list) return;
+    list.innerHTML = '';
+    if (!results.length) {
+      const li = document.createElement('li');
+      li.className = 'insp-item';
+      li.textContent = 'Waiting for video player frames on /tiktokstudio/content...';
+      list.appendChild(li);
+      return;
+    }
+    for (const r of results.slice(0, 10)) {
+      const li = document.createElement('li');
+      li.className = r.below1080p ? 'insp-item warn' : 'insp-item ok';
+      const resStr = r.width && r.height ? `${r.width}x${r.height} (${r.aspectRatio || r.orientation})` : 'Resolution pending';
+      const fpsStr = r.estimatedFps ? ` • ~${r.estimatedFps}fps` : '';
+      const mbpsStr = r.estimatedBitrateMbps ? ` • ~${r.estimatedBitrateMbps} Mbps` : '';
+      const dropStr = r.droppedVideoFrames != null ? ` • Drops ${r.droppedVideoFrames}` : '';
+      const bytesStr = r.resourceBytes ? ` • ${formatBytesLocal(r.resourceBytes)}` : '';
+      const statusStr = r.below1080p ? 'FLAGGED <1080p — Re-upload clean >=1080p/4K master' : r.width ? '>=1080p OK' : 'Play to measure';
+      li.textContent = `#${r.index}: ${resStr}${fpsStr}${mbpsStr}${dropStr}${bytesStr} — ${statusStr}`;
+      list.appendChild(li);
+    }
+  }
+
+  async function scanContentPageVideos(postToAndroid = true) {
+    if (!isTopWindow || !isContentInspectorRoute()) return [];
+    const videos = Array.from(document.querySelectorAll?.('video') || []);
+    const results = videos.map((v, idx) => measureVideoElementMetrics(v, idx));
+    lastContentScanResults = results;
+
+    // Attach lightweight inline TMX Scan badges near rendered video containers (strictly read-only)
+    for (let i = 0; i < videos.length; i += 1) {
+      const v = videos[i];
+      const parent = v.parentElement;
+      if (!parent || v.getAttribute?.('data-tmx-scan-attached') === 'true') continue;
+      try {
+        v.setAttribute?.('data-tmx-scan-attached', 'true');
+        const badge = document.createElement('button');
+        badge.type = 'button';
+        badge.setAttribute?.('data-tmx-scan-badge', 'true');
+        badge.textContent = results[i]?.width
+          ? `TMX ${results[i].width}x${results[i].height}`
+          : 'TMX Scan';
+        badge.style.cssText =
+          'position:relative;z-index:99;margin:4px;padding:3px 8px;border-radius:999px;border:1px solid rgba(192,132,252,0.55);background:rgba(11,5,24,0.88);color:#e9d5ff;font-size:10px;font-weight:700;cursor:pointer;';
+        badge.addEventListener('click', (ev) => {
+          ev.stopPropagation?.();
+          scanContentPageVideos(true).catch(() => {});
+        });
+        parent.appendChild(badge);
+      } catch {
+        // Ignore badge injection errors
+      }
+    }
+
+    let feedbackSent = false;
+    if (postToAndroid && results.length > 0) {
+      const primary = results.find((r) => r.width && r.height) || results[0];
+      const belowCount = results.filter((r) => r.below1080p).length;
+      const fbRes = await forwardFeedbackToAndroid({
+        route: '/tiktokstudio/content',
+        eventType: belowCount > 0 ? 'BELOW_1080P_FLAGGED' : 'CONTENT_INSPECTED',
+        statusLabel: belowCount > 0 ? 'BELOW_1080P' : 'HD_1080P_OK',
+        width: primary?.width || null,
+        height: primary?.height || null,
+        fps: primary?.estimatedFps || null,
+        byteLength: primary?.resourceBytes || null,
+        message: belowCount > 0
+          ? `Flagged ${belowCount}/${results.length} stream(s) below 1080p (${primary?.width || '?'}x${primary?.height || '?'}). Re-upload >=1080p/4K master.`
+          : `Scanned ${results.length} stream(s): ${primary?.width || '?'}x${primary?.height || '?'} (${primary?.orientation || 'auto'}).`,
+        scannedCount: results.length,
+        below1080pCount: belowCount,
+        streams: results,
+        timestampMs: Date.now()
+      });
+      feedbackSent = Boolean(fbRes?.ok);
+    }
+
+    renderContentInspectorResults(results, feedbackSent);
+    return results;
+  }
+
+  async function ensureContentInspectorHud() {
+    if (!isTopWindow || !isContentInspectorRoute()) {
+      teardownContentInspectorOnly();
+      return null;
+    }
+    await loadHudPreference();
+    if (!showHudEnabled || !document.body) return null;
+
+    if (!contentHudHost) {
+      contentHudHost = document.createElement('div');
+      contentHudHost.id = 'tmx-content-inspector-hud';
+      contentHudShadow = contentHudHost.attachShadow({ mode: 'open' });
+      contentHudShadow.innerHTML = `
+        <style>
+          :host {
+            position: fixed;
+            bottom: 14px;
+            right: 12px;
+            z-index: 2147483645;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+            max-width: min(360px, calc(100vw - 24px));
+          }
+          * { box-sizing: border-box; }
+          .shell {
+            background: rgba(11, 5, 24, 0.92);
+            border: 1px solid rgba(80, 220, 255, 0.42);
+            border-radius: 16px;
+            padding: 10px 12px;
+            color: #f5f3ff;
+            font-size: 11px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+          }
+          .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+          .brand { font-weight: 700; color: #bae6fd; font-size: 11.5px; }
+          .btn-mini {
+            background: rgba(255, 255, 255, 0.08); color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.35);
+            border-radius: 8px; min-height: 28px; padding: 3px 8px; font-size: 10px; font-weight: 700; cursor: pointer;
+          }
+          .btn-mini.primary {
+            background: linear-gradient(135deg, #0ea5e9, #6d28d9); border-color: rgba(186, 230, 253, 0.48); color: #fff;
+          }
+          .body.hidden { display: none; }
+          .summary { margin: 7px 0 4px; color: #ddd6fe; font-size: 10.5px; }
+          .honesty { margin: 0 0 7px; color: #a78bfa; font-size: 9.5px; line-height: 1.35; }
+          .list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; max-height: 150px; overflow-y: auto; }
+          .insp-item {
+            padding: 6px 8px; border-radius: 9px; font-size: 10px; border: 1px solid rgba(255, 255, 255, 0.12);
+            background: rgba(255, 255, 255, 0.04); word-break: break-word;
+          }
+          .insp-item.ok { border-color: rgba(52, 211, 153, 0.42); color: #a7f3d0; }
+          .insp-item.warn { border-color: rgba(251, 191, 36, 0.45); color: #fde68a; }
+          .row { display: flex; gap: 6px; margin-top: 8px; }
+          .row .btn-mini { flex: 1; }
+        </style>
+        <div class="shell">
+          <div class="top">
+            <span class="brand">TMX Content Quality Inspector</span>
+            <button type="button" class="btn-mini" id="inspectorToggleBtn">${contentHudCollapsed ? '+' : '−'}</button>
+          </div>
+          <div class="body ${contentHudCollapsed ? 'hidden' : ''}" id="inspectorBodyWrap">
+            <div class="summary" id="inspectorSummary">Scanning rendered /tiktokstudio/content videos...</div>
+            <p class="honesty">Read-only playback check: flags CDN streams compressed &lt;1080p and reports telemetry to TMXManager so you can prepare a clean &ge;1080p/4K re-upload.</p>
+            <ul class="list" id="inspectorList"></ul>
+            <div class="row">
+              <button type="button" class="btn-mini primary" id="inspectorScanBtn">TMX Scan &amp; Sync</button>
+              <button type="button" class="btn-mini" id="inspectorRefreshBtn">Refresh</button>
+            </div>
+            <div class="row">
+              <button type="button" class="btn-mini" id="inspectorExportJsonBtn">Export JSON</button>
+              <button type="button" class="btn-mini" id="inspectorExportCsvBtn">Export CSV</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const toggleBtn = contentHudShadow.getElementById?.('inspectorToggleBtn');
+      const bodyWrap = contentHudShadow.getElementById?.('inspectorBodyWrap');
+      toggleBtn?.addEventListener('click', () => {
+        contentHudCollapsed = !contentHudCollapsed;
+        bodyWrap?.classList?.toggle('hidden', contentHudCollapsed);
+        if (toggleBtn) toggleBtn.textContent = contentHudCollapsed ? '+' : '−';
+      });
+      contentHudShadow.getElementById?.('inspectorScanBtn')?.addEventListener('click', () => {
+        scanContentPageVideos(true).catch(() => {});
+      });
+      contentHudShadow.getElementById?.('inspectorRefreshBtn')?.addEventListener('click', () => {
+        scanContentPageVideos(false).catch(() => {});
+      });
+      contentHudShadow.getElementById?.('inspectorExportJsonBtn')?.addEventListener('click', () => {
+        exportContentScanReport('json');
+      });
+      contentHudShadow.getElementById?.('inspectorExportCsvBtn')?.addEventListener('click', () => {
+        exportContentScanReport('csv');
+      });
+      document.body.appendChild(contentHudHost);
+    }
+    return contentHudShadow;
   }
 
   async function reportPageStatus(manualRescan = false) {
     const exactRoute = isExactUploadRoute();
-    if (!exactRoute) {
+    const contentRoute = isContentInspectorRoute();
+    if (!exactRoute && !contentRoute) {
       teardownHudAndTheme();
       if (isTopWindow) {
         await sendMessageSafe({
@@ -1260,6 +1808,27 @@
       return;
     }
 
+    if (contentRoute && !exactRoute) {
+      teardownUploadUiOnly();
+      if (isTopWindow) {
+        await ensureContentInspectorHud();
+        await scanContentPageVideos(false);
+      }
+      await sendMessageSafe({
+        type: 'TMX_TIKTOK_PAGE_DETECTED',
+        isTikTokPage: true,
+        isUploadRoute: false,
+        isContentRoute: true,
+        isDesktopMode: isDesktopEnvironment(),
+        url: location.origin + location.pathname,
+        hasFileInput: false,
+        mainWorldHookActive: false,
+        pageDiagnostics: { isContentInspector: true, isTopWindow }
+      });
+      return;
+    }
+
+    teardownContentInspectorOnly();
     injectMainWorldHook();
     const candidates = scanUploadInputs();
     const input = candidates[0]?.input || null;
@@ -1267,6 +1836,7 @@
 
     if (isTopWindow) {
       await ensureHud();
+      enforcePostButtonGate();
       if (!desktopMode) {
         await updateHud(
           'MOBILE UA',
@@ -1291,6 +1861,7 @@
       type: 'TMX_TIKTOK_PAGE_DETECTED',
       isTikTokPage: true,
       isUploadRoute: true,
+      isContentRoute: false,
       isDesktopMode: desktopMode,
       url: location.origin + location.pathname,
       hasFileInput: Boolean(input),
@@ -1307,6 +1878,7 @@
     if (location.href === lastHref) return;
     lastHref = location.href;
     lastObservedProgress = null;
+    postGateManualUnlock = false;
     reportPageStatus(false);
   }
 
@@ -1410,6 +1982,14 @@
   let domScanTimer = null;
   const observer = new MutationObserver(() => {
     onPossibleRouteChange();
+    if (isContentInspectorRoute()) {
+      if (domScanTimer) return;
+      domScanTimer = setTimeout(() => {
+        domScanTimer = null;
+        scanContentPageVideos(false).catch(() => {});
+      }, 600);
+      return;
+    }
     if (!isExactUploadRoute()) return;
     if (domScanTimer) return;
     domScanTimer = setTimeout(() => {
@@ -1469,6 +2049,7 @@
 
     if (message.type === 'TMX_PING_PAGE' || message.type === 'TMX_RESCAN_UPLOADER') {
       const exactRoute = isExactUploadRoute();
+      const contentRoute = isContentInspectorRoute();
       if (exactRoute) {
         try { window.dispatchEvent(new CustomEvent('tmx-probe-hooks-status')); } catch { /* ignore */ }
       }
@@ -1483,6 +2064,7 @@
         ok: true,
         url: location.origin + location.pathname,
         isUploadRoute: exactRoute,
+        isContentRoute: contentRoute,
         hasFileInput: Boolean(input),
         inputCount: candidates.length,
         isDesktopMode: isDesktopEnvironment(),
@@ -1492,9 +2074,21 @@
         attachedFileName: attachedFile?.name || null,
         attachedFileSize: attachedFile?.size || null,
         lastVerifiedHash,
-        lastInspectedMeta
+        lastInspectedMeta,
+        contentScanCount: lastContentScanResults.length
       });
       return false;
+    }
+
+    if (message.type === 'TMX_PULL_FROM_ANDROID') {
+      if (!isExactUploadRoute()) {
+        sendResponse({ ok: false, error: 'Open /tiktokstudio/upload before pushing from Android bridge.' });
+        return false;
+      }
+      pullAndAttachFromAndroidBridge(message.bridgeUrl || null)
+        .then((res) => sendResponse(res))
+        .catch((err) => sendResponse({ ok: false, error: err?.message || 'Android pull failed' }));
+      return true;
     }
 
     if (message.type === 'TMX_FLUSH_STUDIO') {
@@ -1509,30 +2103,29 @@
     }
 
     if (message.type === 'TMX_INSPECT_PUBLISHED_VIDEO') {
-      const videos = Array.from(document.querySelectorAll('video'));
-      const active = videos.find((v) => v.videoWidth > 0 && v.videoHeight > 0) || videos[0];
+      const videos = Array.from(document.querySelectorAll?.('video') || []);
+      const activeIdx = videos.findIndex((v) => v.videoWidth > 0 && v.videoHeight > 0);
+      const active = activeIdx >= 0 ? videos[activeIdx] : videos[0];
       if (!active) {
         sendResponse({ found: false });
         return false;
       }
-      const q = typeof active.getVideoPlaybackQuality === 'function' ? active.getVideoPlaybackQuality() : null;
-      const hdrDisplaySupported =
-        typeof window.matchMedia === 'function' && window.matchMedia('(dynamic-range: high)').matches;
+      const metrics = measureVideoElementMetrics(active, Math.max(0, activeIdx));
       sendResponse({
         found: true,
-        width: active.videoWidth || null,
-        height: active.videoHeight || null,
-        durationSeconds: Number.isFinite(active.duration) ? Number(active.duration.toFixed(2)) : null,
-        totalVideoFrames: q?.totalVideoFrames ?? null,
-        droppedVideoFrames: q?.droppedVideoFrames ?? null,
-        hdrDisplaySupported,
-        sourceHost: (() => {
-          try {
-            return active.currentSrc ? new URL(active.currentSrc).hostname : null;
-          } catch {
-            return null;
-          }
-        })()
+        ...metrics
+      });
+      return false;
+    }
+
+    if (message.type === 'TMX_EXPORT_CONTENT_SCAN') {
+      const fmt = message.format === 'csv' ? 'csv' : 'json';
+      const exported = exportContentScanReport(fmt);
+      sendResponse({
+        ok: true,
+        format: fmt,
+        count: lastContentScanResults.length,
+        preview: exported.slice(0, 500)
       });
       return false;
     }

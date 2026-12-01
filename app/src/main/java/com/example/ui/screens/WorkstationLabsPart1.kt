@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.engine.ExtensionPackager
+import com.example.engine.LocalhostBridgeUiState
 import com.example.model.CodecAccelerationType
 import com.example.model.DeviceHardwareProfile
 import com.example.model.HdrComparisonResult
@@ -328,9 +329,13 @@ fun TikTokBridgeScreen(
     jobState: TranscodeJobState,
     uploadStatus: UploadSessionStatus,
     pairingJson: String?,
+    localhostBridgeState: LocalhostBridgeUiState,
     extensionHashInfo: String,
     statusMessage: String?,
     onBack: () -> Unit,
+    onStartLocalhostBridge: () -> Unit,
+    onStopLocalhostBridge: () -> Unit,
+    onRotateLocalhostToken: () -> Unit,
     onStartUpload: (String, Int) -> Unit,
     onCancelUpload: () -> Unit,
     onExportExtension: (String, android.net.Uri) -> Unit,
@@ -384,6 +389,125 @@ fun TikTokBridgeScreen(
 
             item {
                 LiquidGlassCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Localhost Bridge Server (127.0.0.1)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = SpecularWhite,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (localhostBridgeState.running) "LIVE :${localhostBridgeState.port}" else "STOPPED",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (localhostBridgeState.running) EmeraldOk else AmberWarn
+                            )
+                        }
+                        Text(
+                            text = "Host a loopback HTTP bridge inside TMXManager so you can copy the localhost URL and paste it into the browser extension (Chrome, Lemur, Firefox) to pull prepared 1080p/4K files directly with Range streaming and receive /tiktokstudio/content scan feedback.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (localhostBridgeState.running && localhostBridgeState.pairingUrl != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = localhostBridgeState.pairingUrl,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = accent.glow,
+                                    modifier = Modifier.testTag("localhost_pairing_url_text")
+                                )
+                            }
+                            Text(
+                                text = "Token: ${localhostBridgeState.sessionTokenPreview ?: "—"} • Requests: ${localhostBridgeState.requestsServed} • Streamed: ${localhostBridgeState.bytesStreamed / 1024} KB • ${localhostBridgeState.lastClientStatus}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SpecularWhite
+                            )
+                        } else {
+                            Text(
+                                text = localhostBridgeState.lastClientStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    if (localhostBridgeState.running) onStopLocalhostBridge() else onStartLocalhostBridge()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("toggle_localhost_bridge_button")
+                            ) {
+                                Text(if (localhostBridgeState.running) "Stop Server" else "Start Localhost")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    localhostBridgeState.pairingUrl?.let { url ->
+                                        copyTextToClipboard(context, "TMX Localhost Bridge URL", url)
+                                        pairingFeedback = "Copied localhost bridge URL. Paste it into the TMX browser extension."
+                                    }
+                                },
+                                enabled = localhostBridgeState.running && localhostBridgeState.pairingUrl != null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("copy_localhost_url_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Copy URL")
+                            }
+                        }
+
+                        if (localhostBridgeState.running) {
+                            OutlinedButton(
+                                onClick = onRotateLocalhostToken,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("rotate_localhost_token_button")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Rotate Session Token")
+                            }
+                        }
+
+                        if (localhostBridgeState.feedbackHistory.isNotEmpty()) {
+                            Text("Latest Extension Feedback", style = MaterialTheme.typography.titleSmall, color = accent.glow)
+                            localhostBridgeState.feedbackHistory.take(4).forEach { fb ->
+                                val spec = buildString {
+                                    append("[${fb.statusLabel}] ${fb.route}")
+                                    if (fb.width != null && fb.height != null) append(" • ${fb.width}x${fb.height}")
+                                    if (fb.fps != null) append(" @ ${fb.fps.toInt()}fps")
+                                    append(" — ${fb.message}")
+                                }
+                                Text(
+                                    text = spec,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = if (fb.statusLabel.contains("720", ignoreCase = true) || fb.statusLabel.contains("LOW", ignoreCase = true)) AmberWarn else EmeraldOk
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                LiquidGlassCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Honest Platform & Integrity Guarantees", style = MaterialTheme.typography.titleMedium, color = SpecularWhite)
                         Text(
@@ -394,7 +518,9 @@ fun TikTokBridgeScreen(
                         val stageA = selectedMedia?.let { "${it.width}x${it.height} • ${it.videoCodec ?: it.mimeType} • ${it.sha256Hex.take(12)}..." } ?: "Not selected"
                         val stageB = completedReport?.let { "${it.outputWidth}x${it.outputHeight} @ ${it.outputFps} FPS • ${it.sha256Hex.take(12)}..." } ?: "Using original file directly"
                         val stageC = if (uploadStatus.verifiedCompletion) "Confirmed HTTP completion (${uploadStatus.bytesTransferred} B)" else uploadStatus.state.name
-                        val stageD = "UNVERIFIED (Requires inspecting live published TikTok <video> in Firefox)"
+                        val stageD = localhostBridgeState.feedbackHistory.firstOrNull { it.width != null && it.height != null }?.let { fb ->
+                            "${fb.width}x${fb.height} (${fb.statusLabel})"
+                        } ?: "Inspect on /tiktokstudio/content with extension"
                         Text(
                             text = "A. Original   : $stageA\nB. Prepared   : $stageB\nC. Transferred: $stageC\nD. Published  : $stageD",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),

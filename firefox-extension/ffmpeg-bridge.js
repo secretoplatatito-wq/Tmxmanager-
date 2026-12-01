@@ -298,8 +298,27 @@ export function buildFfmpegArguments(mode, sourceMeta, customOptions = CUSTOM_DE
   // Mode 4: Custom (supports 4K/8K Lanczos upscaling, 120/240/480 FPS CFR, locked bitrate up to 300 Mbps)
   const opts = { ...CUSTOM_DEFAULTS, ...customOptions };
   const filters = [];
-  if (opts.resolution && opts.resolution !== 'source') {
-    const [w, h] = opts.resolution.split('x').map(Number);
+  let resolvedRes = opts.resolution;
+  if (resolvedRes && /^auto_(1080p|4k|8k)$/i.test(resolvedRes)) {
+    const shortEdge = resolvedRes === 'auto_8k' ? 4320 : resolvedRes === 'auto_4k' ? 2160 : 1080;
+    const rawW = Number(sourceMeta?.width || 1080);
+    const rawH = Number(sourceMeta?.height || 1920);
+    const rot = ((Number(sourceMeta?.rotationDegrees || 0) % 360) + 360) % 360;
+    const swap = (rot === 90 || rot === 270) && rawW > rawH;
+    const srcW = swap ? rawH : rawW;
+    const srcH = swap ? rawW : rawH;
+    if (srcW > srcH) {
+      const targetW = Math.round(shortEdge * (srcW / Math.max(1, srcH)));
+      resolvedRes = `${targetW - (targetW % 2)}x${shortEdge}`;
+    } else if (srcH === srcW) {
+      resolvedRes = `${shortEdge}x${shortEdge}`;
+    } else {
+      const targetH = Math.round(shortEdge * (srcH / Math.max(1, srcW)));
+      resolvedRes = `${shortEdge}x${targetH - (targetH % 2)}`;
+    }
+  }
+  if (resolvedRes && resolvedRes !== 'source') {
+    const [w, h] = resolvedRes.split('x').map(Number);
     if (w > 0 && h > 0) {
       filters.push(`scale=${w}:${h}:flags=lanczos+accurate_rnd+full_chroma_inp`);
       if (w >= 2160 || h >= 2160) {

@@ -44,6 +44,7 @@ import {
 } from '../src/ffmpeg-bridge.js';
 import {
   ExpGolombBitReader,
+  FragmentedMp4Muxer,
   Mp4Muxer,
   annexBToLengthPrefixedSample,
   buildAudioSpecificConfig,
@@ -52,6 +53,7 @@ import {
   createForgedMp4ReadableStream,
   extractMp4TrackSamplesMetadata,
   forgeIsobmffStream,
+  inspectIsobmffFastStartAndConsistency,
   parseAudioSpecificConfig,
   parseAv1SequenceHeaderObu,
   parseAvcSps,
@@ -62,13 +64,30 @@ import {
   splitAv1Obus,
   stripEmulationPreventionBytes
 } from '../src/mp4-muxer.js';
-import { buildPythonCliSnippet, probePythonCompanion } from '../src/python-bridge.js';
+import {
+  buildPythonCliSnippet,
+  fetchPythonPresets,
+  probeMediaViaPythonCompanion,
+  probePythonCompanion,
+  remuxViaPythonCompanion,
+  transcodeViaPythonCompanion
+} from '../src/python-bridge.js';
 import {
   FPS_CHOICES,
   RESOLUTION_PRESETS,
+  detectOrientationLabel,
   probeWebCodecsCapabilityMatrix,
   resolveTargetDimensions
 } from '../src/webcodecs-engine.js';
+import {
+  fetchAndroidBridgeQueue,
+  fetchAndroidDeviceTelemetry,
+  parseAndroidBridgeUrl,
+  postFeedbackToAndroidBridge,
+  probeAndroidBridge,
+  pullVideoFromAndroidBridge,
+  sanitizeBridgeUrlForDisplay
+} from '../src/android-bridge-client.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1211,6 +1230,531 @@ test('Upgraded main-world-hook.js supports FormData.append swap, Request fetch b
   assert.equal(report.swappedPayloads, 1);
   assert.equal(report.hooksActive.formData, true);
   assert.equal(report.hooksActive.sharedWorker, true);
+});
+
+test('android-bridge-client validates loopback URLs, pulls streamed files with SHA-256 verify, and posts feedback', async () => {
+  assert.throws(() => parseAndroidBridgeUrl('https://evil.example.com:18765/?token=abc'), /127\.0\.0\.1 or localhost/);
+  assert.throws(() => parseAndroidBridgeUrl('http://192.168.1.25:18765/?token=abc'), /127\.0\.0\.1 or localhost/);
+  assert.equal(sanitizeBridgeUrlForDisplay('http://127.0.0.1:18765/?token=deadbeef'), 'http://127.0.0.1:18765/?token=[REDACTED]');
+
+  const sampleBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+  const sampleSha = await computeSha256Hex(sampleBytes);
+  const postedBodies = [];
+
+  const mockFetch = async (url, init = {}) => {
+    if (url.endsWith('/tmx/health')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, serverReady: true, port: 18765 }) };
+    }
+    if (url.includes('/tmx/manifest')) {
+      assert.equal(init.headers?.Authorization, 'Bearer tok123');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          bridgeProtocol: 'tmx-handoff-v2',
+          hasMedia: true,
+          fileName: 'portrait_master.mp4',
+          mimeType: 'video/mp4',
+          byteLength: sampleBytes.length,
+          sha256: sampleSha
+        })
+      };
+    }
+    if (url.includes('/tmx/video')) {
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => sampleBytes.buffer.slice(0)
+      };
+    }
+    if (url.includes('/tmx/feedback')) {
+      postedBodies.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ ok: true, recorded: true }) };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const probe = await probeAndroidBridge({ rawUrl: 'http://127.0.0.1:18765/?token=tok123', fetchImpl: mockFetch });
+  assert.equal(probe.manifest.hasMedia, true);
+
+  const pulled = await pullVideoFromAndroidBridge({ rawUrl: 'http://127.0.0.1:18765/?token=tok123', fetchImpl: mockFetch });
+  assert.equal(pulled.file.name, 'portrait_master.mp4');
+  assert.equal(pulled.file.size, sampleBytes.length);
+  assert.equal(pulled.verification.shaMatch, true);
+
+  const fbRes = await postFeedbackToAndroidBridge({
+    rawUrl: 'http://127.0.0.1:18765/?token=tok123',
+    feedback: { route: '/tiktokstudio/content', eventType: 'BELOW_1080P_FLAGGED', width: 720, height: 1280 },
+    fetchImpl: mockFetch
+  });
+  assert.equal(fbRes.ok, true);
+  assert.equal(postedBodies[0].eventType, 'BELOW_1080P_FLAGGED');
+});
+
+test('Auto orientation presets prevent portrait/landscape stretching in WebCodecs & FFmpeg planners', () => {
+  assert.equal(detectOrientationLabel(1080, 1920), 'portrait');
+  assert.equal(detectOrientationLabel(1920, 1080), 'landscape');
+  assert.deepEqual(resolveTargetDimensions('auto_4k', 720, 1280), { width: 2160, height: 3840 });
+  assert.deepEqual(resolveTargetDimensions('auto_4k', 1280, 720), { width: 3840, height: 2160 });
+  assert.deepEqual(resolveTargetDimensions('auto_1080p', 1280, 720), { width: 1920, height: 1080 });
+
+  const portraitRotArgs = buildFfmpegArguments(
+    PROCESSING_MODES.CUSTOM,
+    { width: 1920, height: 1080, rotationDegrees: 90, fps: 60 },
+    { resolution: 'auto_4k', fps: 120, bitrateMbps: 80, codec: 'h264', container: 'mp4' }
+  );
+  assert.ok(portraitRotArgs.some((a) => a.includes('scale=2160:3840:')));
+
+  const landscapeArgs = buildFfmpegArguments(
+    PROCESSING_MODES.CUSTOM,
+    { width: 1920, height: 1080, rotationDegrees: 0, fps: 60 },
+    { resolution: 'auto_4k', fps: 120, bitrateMbps: 80, codec: 'h264', container: 'mp4' }
+  );
+  assert.ok(landscapeArgs.some((a) => a.includes('scale=3840:2160:')));
+});
+
+test('content-tiktok.js inspects /tiktokstudio/content without upload theme and enforces Post gate on /tiktokstudio/upload', async () => {
+  const code = readFileSync(path.join(ROOT_DIR, 'extension/src/content-tiktok.js'), 'utf8');
+
+  class FakeEl {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this.attributes = {};
+      this.children = [];
+      this.shadowRoot = null;
+      this.id = '';
+      this.style = {};
+      this.disabled = false;
+      this.textContent = '';
+      this.listeners = {};
+      this.parentElement = null;
+    }
+    setAttribute(k, v) {
+      this.attributes[k] = v;
+      if (k === 'id') this.id = v;
+    }
+    getAttribute(k) { return this.attributes[k] ?? null; }
+    removeAttribute(k) { delete this.attributes[k]; }
+    appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
+    remove() { this.removed = true; }
+    attachShadow() {
+      const root = new FakeEl('shadow-root');
+      root.innerHTML = '';
+      root.getElementById = () => null;
+      root.querySelectorAll = () => [];
+      this.shadowRoot = root;
+      return root;
+    }
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+    dispatchEvent() {}
+    closest() { return null; }
+    contains() { return false; }
+  }
+
+  const videoEl = new FakeEl('video');
+  videoEl.videoWidth = 720;
+  videoEl.videoHeight = 1280;
+  videoEl.duration = 12.5;
+  videoEl.parentElement = new FakeEl('div');
+
+  const postBtn = new FakeEl('button');
+  postBtn.textContent = 'Post';
+  postBtn.setAttribute('data-e2e', 'post_video_button');
+
+  const docEl = new FakeEl('html');
+  const bodyEl = new FakeEl('body');
+  const listeners = {};
+  let onMessageFn = null;
+
+  const locationObj = {
+    hostname: 'www.tiktok.com',
+    origin: 'https://www.tiktok.com',
+    pathname: '/tiktokstudio/content',
+    href: 'https://www.tiktok.com/tiktokstudio/content'
+  };
+
+  const sandbox = {
+    location: locationObj,
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0' },
+    window: null,
+    self: null,
+    top: null,
+    innerWidth: 1280,
+    HTMLInputElement: FakeEl,
+    Event: class Event { constructor(t, opts) { this.type = t; this.opts = opts; } },
+    CustomEvent: class CustomEvent { constructor(t, opts) { this.type = t; this.detail = opts?.detail; } },
+    DataTransfer: class DataTransfer { constructor() { this.items = { add() {} }; this.files = []; } },
+    MutationObserver: class { observe() {} },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    document: {
+      readyState: 'complete',
+      documentElement: docEl,
+      head: new FakeEl('head'),
+      body: bodyEl,
+      getElementById: () => null,
+      createElement: (tag) => new FakeEl(tag),
+      addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === 'video') return [videoEl];
+        if (sel === 'button') return [postBtn];
+        if (sel === '[data-tmx-post-gated="true"]') return postBtn.getAttribute('data-tmx-post-gated') === 'true' ? [postBtn] : [];
+        return [];
+      }
+    },
+    browser: {
+      runtime: {
+        getURL: (p) => `chrome-extension://id/${p}`,
+        sendMessage: (_m, cb) => cb?.({ ok: true }),
+        onMessage: { addListener: (fn) => { onMessageFn = fn; } }
+      },
+      storage: { local: { get: (_k, cb) => cb?.({}) } }
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.top = sandbox;
+  sandbox.window.addEventListener = (ev, fn) => { (listeners[ev] ||= []).push(fn); };
+
+  vm.runInNewContext(code, sandbox);
+  await new Promise((r) => setTimeout(r, 20));
+
+  // On /tiktokstudio/content: must mount content inspector HUD without activating upload theme
+  assert.equal(docEl.getAttribute('data-tmx-theme'), null);
+  assert.equal(bodyEl.children.some((c) => c.id === 'tmx-content-inspector-hud'), true);
+
+  let inspected = null;
+  onMessageFn({ type: 'TMX_INSPECT_PUBLISHED_VIDEO' }, {}, (r) => { inspected = r; });
+  assert.equal(inspected.found, true);
+  assert.equal(inspected.below1080p, true);
+  assert.equal(inspected.orientation, 'portrait');
+
+  // Switch to /tiktokstudio/upload: Post button is held by local gate until file + upload finish
+  locationObj.pathname = '/tiktokstudio/upload';
+  locationObj.href = 'https://www.tiktok.com/tiktokstudio/upload';
+  listeners['popstate']?.forEach((fn) => fn());
+  await new Promise((r) => setTimeout(r, 25));
+
+  assert.equal(postBtn.disabled, true);
+  assert.equal(postBtn.getAttribute('data-tmx-post-gated'), 'true');
+
+  // Navigate to /@creator: both content HUD and Post gate clean up
+  locationObj.pathname = '/@creator';
+  locationObj.href = 'https://www.tiktok.com/@creator';
+  listeners['popstate']?.forEach((fn) => fn());
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(postBtn.getAttribute('data-tmx-post-gated'), null);
+  assert.equal(postBtn.disabled, false);
+});
+
+test('python-bridge v2.1 supports async /jobs polling, /probe, /presets, /remux, and sync /transcode fallback', async () => {
+  const mp4Bytes = buildSyntheticMp4({ width: 2160, height: 3840, hdr: false });
+  const inputFile = new File([mp4Bytes], 'clip.mkv', { type: 'video/x-matroska' });
+  let pollCalls = 0;
+
+  const mockFetch = async (url, init = {}) => {
+    if (url.endsWith('/presets')) {
+      return { ok: true, status: 200, json: async () => ({ presets: [{ id: 'anti720p', resolution: 'auto_4k', fps: 120 }] }) };
+    }
+    if (url.endsWith('/probe')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, metadata: { width: 1080, height: 1920, fps: 60 } }) };
+    }
+    if (url.endsWith('/remux')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map([['X-TMX-Audit', JSON.stringify({ fastStart: true })]]),
+        arrayBuffer: async () => mp4Bytes.buffer.slice(0)
+      };
+    }
+    if (url.endsWith('/jobs') && init.method === 'POST') {
+      assert.equal(init.headers?.Authorization, 'Bearer py_tok');
+      return { ok: true, status: 202, json: async () => ({ ok: true, job: { jobId: 'job_99' } }) };
+    }
+    if (url.endsWith('/jobs/job_99')) {
+      pollCalls += 1;
+      if (pollCalls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ job: { jobId: 'job_99', status: 'running', progress: { percent: 55, frame: 66, fps: 120 } } })
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          job: {
+            jobId: 'job_99',
+            status: 'completed',
+            progress: { percent: 100 },
+            handoff: { width: 2160, height: 3840 },
+            audit: { passed: true }
+          }
+        })
+      };
+    }
+    if (url.endsWith('/jobs/job_99/download')) {
+      return { ok: true, status: 200, arrayBuffer: async () => mp4Bytes.buffer.slice(0) };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const presets = await fetchPythonPresets({ token: 'py_tok', fetchImpl: mockFetch });
+  assert.equal(presets[0].id, 'anti720p');
+
+  const probed = await probeMediaViaPythonCompanion({ file: inputFile, token: 'py_tok', fetchImpl: mockFetch });
+  assert.equal(probed.width, 1080);
+
+  const remuxed = await remuxViaPythonCompanion({ file: inputFile, token: 'py_tok', fetchImpl: mockFetch });
+  assert.equal(remuxed.mode, 'lossless_remux');
+  assert.equal(remuxed.serverAudit.fastStart, true);
+
+  const progressUpdates = [];
+  const res = await transcodeViaPythonCompanion({
+    file: inputFile,
+    resolution: 'auto_4k',
+    fps: 120,
+    bitrateMbps: 80,
+    codec: 'h264',
+    token: 'py_tok',
+    pollIntervalMs: 5,
+    onProgress: (p) => progressUpdates.push(p),
+    fetchImpl: mockFetch
+  });
+  assert.equal(res.usedAsyncJobs, true);
+  assert.equal(res.outputFile.size, mp4Bytes.byteLength);
+  assert.ok(progressUpdates.some((p) => p.percent === 55));
+
+  // Fallback to sync /transcode when /jobs returns 404
+  const syncRes = await transcodeViaPythonCompanion({
+    file: inputFile,
+    resolution: '2160x3840',
+    fps: 120,
+    bitrateMbps: 60,
+    fetchImpl: async (url) => {
+      if (url.endsWith('/jobs')) return { ok: false, status: 404 };
+      if (url.endsWith('/transcode')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          arrayBuffer: async () => mp4Bytes.buffer.slice(0)
+        };
+      }
+      return { ok: false, status: 500 };
+    }
+  });
+  assert.equal(syncRes.usedAsyncJobs, false);
+  assert.equal(syncRes.outputFile.size, mp4Bytes.byteLength);
+});
+
+test('android-bridge-client fetches /tmx/device telemetry, /tmx/queue items, and pulls bounded HTTP Range windows', async () => {
+  const fullPayload = new Uint8Array(64);
+  for (let i = 0; i < fullPayload.length; i++) fullPayload[i] = (i * 11) & 0xff;
+  const fullSha = await computeSha256Hex(fullPayload);
+  const rangeHeadersSeen = [];
+
+  const mockFetch = async (url, init = {}) => {
+    if (url.includes('/tmx/health')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, serverReady: true, port: 18765 }) };
+    }
+    if (url.includes('/tmx/manifest')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, hasMedia: true, fileName: 'active.mp4', byteLength: 8 })
+      };
+    }
+    if (url.includes('/tmx/device')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, model: 'Pixel 9 Pro', soc: 'Tensor G4', thermalStatus: 'NOMINAL', hwEncodersCount: 6 })
+      };
+    }
+    if (url.includes('/tmx/queue')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          items: [
+            { id: 'item_4k', fileName: 'queued_4k.mp4', mimeType: 'video/mp4', byteLength: fullPayload.length, sha256: fullSha }
+          ]
+        })
+      };
+    }
+    if (url.includes('/tmx/video') && url.includes('item=item_4k')) {
+      const rangeHeader = init.headers?.Range || '';
+      rangeHeadersSeen.push(rangeHeader);
+      const m = /^bytes=(\d+)-(\d+)$/.exec(rangeHeader);
+      const start = Number(m[1]);
+      const end = Number(m[2]);
+      return {
+        ok: true,
+        status: 206,
+        arrayBuffer: async () => fullPayload.slice(start, end + 1).buffer
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const dev = await fetchAndroidDeviceTelemetry({ rawUrl: 'http://127.0.0.1:18765/?token=abc', fetchImpl: mockFetch });
+  assert.equal(dev.model, 'Pixel 9 Pro');
+  assert.equal(dev.hwEncodersCount, 6);
+
+  const q = await fetchAndroidBridgeQueue({ rawUrl: 'http://127.0.0.1:18765/?token=abc', fetchImpl: mockFetch });
+  assert.equal(q.items.length, 1);
+
+  const pulled = await pullVideoFromAndroidBridge({
+    rawUrl: 'http://127.0.0.1:18765/?token=abc',
+    itemId: 'item_4k',
+    chunkedRangeThresholdBytes: 10,
+    rangeChunkSizeBytes: 24,
+    fetchImpl: mockFetch
+  });
+  assert.deepEqual(rangeHeadersSeen, ['bytes=0-23', 'bytes=24-47', 'bytes=48-63']);
+  assert.equal(pulled.file.name, 'queued_4k.mp4');
+  assert.equal(pulled.verification.shaMatch, true);
+});
+
+test('FragmentedMp4Muxer generates MSE/DASH init+media segments and inspectIsobmffFastStartAndConsistency audits layout', async () => {
+  const fmp4 = new FragmentedMp4Muxer({ width: 2160, height: 3840, fps: 120, codec: 'hevc' });
+  const initSeg = fmp4.buildInitSegment();
+  const initBoxes = parseIsobmffBoxTree(initSeg, 0, initSeg.length, 0);
+  assert.deepEqual(initBoxes.map((b) => b.type), ['ftyp', 'moov']);
+  const moovKids = parseIsobmffBoxTree(
+    initSeg.subarray(initBoxes[1].payloadStart, initBoxes[1].payloadEnd),
+    0,
+    initBoxes[1].payloadEnd - initBoxes[1].payloadStart,
+    0
+  );
+  assert.ok(moovKids.some((k) => k.type === 'mvex'));
+
+  fmp4.pushVideoSample(new Uint8Array(512), { isKey: true });
+  fmp4.pushVideoSample(new Uint8Array(256), { isKey: false });
+  const mediaSeg = fmp4.flushMediaSegment();
+  const parsedMoof = parseMoofSegments(mediaSeg, 0);
+  assert.equal(parsedMoof.length, 1);
+  assert.equal(parsedMoof[0].samples.length, 2);
+  assert.equal(parsedMoof[0].samples[0].size, 512);
+  assert.equal(parsedMoof[0].samples[1].size, 256);
+
+  const goodMp4 = new Mp4Muxer({ width: 1080, height: 1920, fps: 60, codec: 'h264' });
+  goodMp4.addVideoChunk(new Uint8Array(1024), { isKey: true });
+  const goodOut = goodMp4.finalize();
+  const auditGood = await inspectIsobmffFastStartAndConsistency(new File([goodOut.bytes], 'good.mp4', { type: 'video/mp4' }));
+  assert.equal(auditGood.validIsobmff, true);
+  assert.equal(auditGood.fastStart, true);
+  assert.equal(auditGood.issues.length, 0);
+
+  // Trailing moov (non-faststart) should be flagged
+  const ftyp = makeBox('ftyp', new TextEncoder().encode('isom\x00\x00\x02\x00isom'));
+  const mdat = makeBox('mdat', new Uint8Array(64));
+  const moovSrc = buildSyntheticMp4({ hdr: false });
+  const moovBoxNode = parseIsobmffBoxTree(moovSrc, 0, moovSrc.length, 0)[1];
+  const trailingBytes = concatBytes(ftyp, mdat, moovSrc.subarray(moovBoxNode.offset, moovBoxNode.offset + moovBoxNode.size));
+  const auditBad = await inspectIsobmffFastStartAndConsistency(new File([trailingBytes], 'late.mp4', { type: 'video/mp4' }));
+  assert.equal(auditBad.fastStart, false);
+  assert.ok(auditBad.issues.some((i) => /\+faststart missing/i.test(i)));
+});
+
+test('content-tiktok.js measures aspect ratio & bitrate on /tiktokstudio/content and exports CSV/JSON reports', async () => {
+  const code = readFileSync(path.join(ROOT_DIR, 'extension/src/content-tiktok.js'), 'utf8');
+  class FakeEl {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase();
+      this.attributes = {};
+      this.children = [];
+      this.id = '';
+      this.style = {};
+      this.listeners = {};
+      this.parentElement = null;
+    }
+    setAttribute(k, v) { this.attributes[k] = v; if (k === 'id') this.id = v; }
+    getAttribute(k) { return this.attributes[k] ?? null; }
+    removeAttribute(k) { delete this.attributes[k]; }
+    appendChild(c) { this.children.push(c); return c; }
+    remove() {}
+    attachShadow() {
+      const root = new FakeEl('shadow-root');
+      root.getElementById = () => null;
+      root.querySelectorAll = () => [];
+      return root;
+    }
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+    click() {}
+  }
+
+  const videoEl = new FakeEl('video');
+  videoEl.videoWidth = 1080;
+  videoEl.videoHeight = 1920;
+  videoEl.duration = 10;
+  videoEl.currentSrc = 'https://v16-webapp.tiktok.com/video/tos/clip.mp4?a=1';
+  videoEl.parentElement = new FakeEl('div');
+
+  let onMessageFn = null;
+  const sandbox = {
+    location: { hostname: 'www.tiktok.com', origin: 'https://www.tiktok.com', pathname: '/tiktokstudio/content', href: 'https://www.tiktok.com/tiktokstudio/content' },
+    navigator: { userAgent: 'Mozilla/5.0 Chrome/126.0.0.0' },
+    innerWidth: 1280,
+    Blob,
+    URL: class MockURL extends URL {
+      static createObjectURL() { return 'blob:mock'; }
+      static revokeObjectURL() {}
+    },
+    performance: { getEntriesByType: () => [{ name: 'https://v16-webapp.tiktok.com/video/tos/clip.mp4', transferSize: 5_000_000 }] },
+    HTMLInputElement: FakeEl,
+    Event: class Event { constructor(t) { this.type = t; } },
+    CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    MutationObserver: class { observe() {} },
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    document: {
+      readyState: 'complete',
+      documentElement: new FakeEl('html'),
+      head: new FakeEl('head'),
+      body: new FakeEl('body'),
+      getElementById: () => null,
+      createElement: (t) => new FakeEl(t),
+      addEventListener: () => {},
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel === 'video' ? [videoEl] : [])
+    },
+    browser: {
+      runtime: {
+        getURL: (p) => `chrome-extension://id/${p}`,
+        sendMessage: (_m, cb) => cb?.({ ok: true }),
+        onMessage: { addListener: (fn) => { onMessageFn = fn; } }
+      },
+      storage: { local: { get: (_k, cb) => cb?.({}) } }
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.top = sandbox;
+  sandbox.window.addEventListener = () => {};
+
+  vm.runInNewContext(code, sandbox);
+  await new Promise((r) => setTimeout(r, 20));
+
+  let insp = null;
+  onMessageFn({ type: 'TMX_INSPECT_PUBLISHED_VIDEO' }, {}, (r) => { insp = r; });
+  assert.equal(insp.aspectRatio, '9:16');
+  assert.equal(insp.estimatedBitrateMbps, 4);
+  assert.equal(insp.below1080p, false);
+
+  let csvRes = null;
+  onMessageFn({ type: 'TMX_EXPORT_CONTENT_SCAN', format: 'csv' }, {}, (r) => { csvRes = r; });
+  assert.equal(csvRes.ok, true);
+  assert.match(csvRes.preview, /index,width,height,aspectRatio/);
+  assert.match(csvRes.preview, /1080,1920,9:16/);
 });
 
 

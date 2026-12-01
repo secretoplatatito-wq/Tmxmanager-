@@ -140,6 +140,7 @@ fun TmxManagerApp(viewModel: TmxViewModel) {
     val imageDetail by viewModel.imageDetail.collectAsStateWithLifecycle()
     val imageResult by viewModel.imageResult.collectAsStateWithLifecycle()
     val imageBusy by viewModel.imageBusy.collectAsStateWithLifecycle()
+    val localhostBridgeState by viewModel.localhostBridgeState.collectAsStateWithLifecycle()
 
     TMXManagerTheme(variant = settings.themeVariant) {
         val navController = rememberNavController()
@@ -352,9 +353,13 @@ fun TmxManagerApp(viewModel: TmxViewModel) {
                                     jobState = jobState,
                                     uploadStatus = uploadStatus,
                                     pairingJson = viewModel.buildExtensionPairingJson(),
+                                    localhostBridgeState = localhostBridgeState,
                                     extensionHashInfo = extensionHashInfo,
                                     statusMessage = statusMessage,
                                     onBack = { navController.popBackStack() },
+                                    onStartLocalhostBridge = viewModel::startLocalhostBridge,
+                                    onStopLocalhostBridge = viewModel::stopLocalhostBridge,
+                                    onRotateLocalhostToken = viewModel::rotateLocalhostBridgeToken,
                                     onStartUpload = viewModel::startAuthorizedUpload,
                                     onCancelUpload = viewModel::cancelAuthorizedUpload,
                                     onExportExtension = viewModel::exportExtensionToUri,

@@ -3,11 +3,14 @@ import { buildRedactedDiagnosticReport, probeRuntimeCapabilities } from './diagn
 import { probeFfmpegAvailability } from './ffmpeg-bridge.js';
 import { probePythonCompanion } from './python-bridge.js';
 import { probeWebCodecsCapabilityMatrix } from './webcodecs-engine.js';
+import { ANDROID_BRIDGE_URL_STORAGE_KEY, probeAndroidBridge } from './android-bridge-client.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const $ = (id) => document.getElementById(id);
 
 let latestReport = null;
+let cachedErrors = [];
+let cachedActivity = [];
 
 function sendBg(message) {
   return new Promise((resolve) => {
@@ -26,19 +29,89 @@ function sendBg(message) {
   });
 }
 
+async function loadSavedBridgeUrl() {
+  if (!api?.storage?.local) return '';
+  try {
+    const data = await new Promise((resolve) => {
+      const maybe = api.storage.local.get(ANDROID_BRIDGE_URL_STORAGE_KEY, (r) => resolve(r || {}));
+      if (maybe && typeof maybe.then === 'function') maybe.then((r) => resolve(r || {})).catch(() => resolve({}));
+    });
+    return data?.[ANDROID_BRIDGE_URL_STORAGE_KEY] || '';
+  } catch {
+    return '';
+  }
+}
+
+async function countOpfsEntries() {
+  if (!navigator?.storage?.getDirectory) return { available: false, count: 0 };
+  try {
+    const root = await navigator.storage.getDirectory();
+    let count = 0;
+    for await (const _ of root.values()) count += 1;
+    return { available: true, count };
+  } catch {
+    return { available: false, count: 0 };
+  }
+}
+
+function renderFilteredLedgers() {
+  const query = ($('diagFilterInput')?.value || '').trim().toLowerCase();
+
+  const errList = $('diagErrorsList');
+  errList.innerHTML = '';
+  const errors = cachedErrors.filter((e) =>
+    !query || JSON.stringify(e).toLowerCase().includes(query)
+  );
+  if (!errors.length) {
+    const li = document.createElement('li');
+    li.className = 'diag-ok';
+    li.textContent = query ? 'No matching errors.' : 'No structured errors recorded.';
+    errList.appendChild(li);
+  } else {
+    for (const err of errors.slice(0, 20)) {
+      const li = document.createElement('li');
+      li.className = 'diag-error';
+      li.textContent = `[${err.code}] (${err.component}) ${err.detail || err.cause} → ${err.solution}`;
+      errList.appendChild(li);
+    }
+  }
+
+  const actList = $('diagActivityList');
+  actList.innerHTML = '';
+  const acts = cachedActivity.filter((a) =>
+    !query || `${a.component} ${a.message}`.toLowerCase().includes(query)
+  );
+  if (!acts.length) {
+    const li = document.createElement('li');
+    li.textContent = query ? 'No matching activity logs.' : 'No recent activity logged.';
+    actList.appendChild(li);
+  } else {
+    for (const a of acts.slice(0, 25)) {
+      const li = document.createElement('li');
+      li.textContent = `${a.timestamp?.slice(11, 19) || ''} [${a.component}] ${a.message}`;
+      actList.appendChild(li);
+    }
+  }
+}
+
 async function runFullDiagnostics() {
-  const [caps, bgState] = await Promise.all([
+  const [caps, bgState, savedBridgeUrl, opfsInfo] = await Promise.all([
     probeRuntimeCapabilities({ api }),
-    sendBg({ type: 'TMX_GET_SESSION' })
+    sendBg({ type: 'TMX_GET_SESSION' }),
+    loadSavedBridgeUrl(),
+    countOpfsEntries()
   ]);
+
   if (bgState?.settings) {
     document.body.setAttribute('data-theme', bgState.settings.themeAccent || 'obsidian-violet');
     document.body.classList.toggle('lite-mode', Boolean(bgState.settings.mobileLiteMode));
   }
-  const [ffmpeg, pyStatus, wcReport] = await Promise.all([
+
+  const [ffmpeg, pyStatus, wcReport, androidProbe] = await Promise.all([
     probeFfmpegAvailability({ capabilities: caps }),
     probePythonCompanion().catch(() => ({ available: false, reason: 'Offline' })),
-    probeWebCodecsCapabilityMatrix().catch(() => ({ available: false, matrix: [], maxSupportedTier: 'Unavailable' }))
+    probeWebCodecsCapabilityMatrix().catch(() => ({ available: false, matrix: [], maxSupportedTier: 'Unavailable' })),
+    savedBridgeUrl ? probeAndroidBridge({ rawUrl: savedBridgeUrl }).catch(() => null) : Promise.resolve(null)
   ]);
   const wcMatrix = Array.isArray(wcReport?.matrix) ? wcReport.matrix : [];
 
@@ -51,6 +124,26 @@ async function runFullDiagnostics() {
   $('envStorage').textContent = caps.storageEstimate?.freeBytes != null
     ? formatBytes(caps.storageEstimate.freeBytes)
     : 'Unavailable';
+
+  if ($('diagPyBridgeDetail')) {
+    $('diagPyBridgeDetail').textContent = pyStatus.available
+      ? `ONLINE v${pyStatus.version || '2.0'} (${pyStatus.cpuCount || '?'} threads)`
+      : 'Offline (127.0.0.1:8765)';
+  }
+  if ($('diagPyHw')) {
+    const prefs = pyStatus.preferredEncoders || {};
+    $('diagPyHw').textContent = pyStatus.available
+      ? `H264: ${prefs.h264 || 'libx264'} • HEVC: ${prefs.hevc || 'libx265'}`
+      : 'Unavailable';
+  }
+  if ($('diagAndroidDetail')) {
+    $('diagAndroidDetail').textContent = androidProbe?.ok
+      ? `CONNECTED :${androidProbe.connection.port} (${androidProbe.manifest?.fileName || 'No file'})`
+      : savedBridgeUrl ? 'Saved URL unreachable' : 'Not paired';
+  }
+  if ($('diagOpfsCount')) {
+    $('diagOpfsCount').textContent = opfsInfo.available ? `${opfsInfo.count} entry(s)` : 'OPFS Unavailable';
+  }
 
   const matrixRows = [
     ['storage.local', caps.apis.storageLocal, 'Persists settings, jobs, checkpoints, and error ledger'],
@@ -123,7 +216,8 @@ async function runFullDiagnostics() {
         const supportedCodecs = [
           row.h264 ? 'H.264' : null,
           row.hevc ? 'HEVC' : null,
-          row.vp9 ? 'VP9' : null
+          row.vp9 ? 'VP9' : null,
+          row.av1 ? 'AV1' : null
         ].filter(Boolean);
         const supported = supportedCodecs.length > 0;
         const tr = document.createElement('tr');
@@ -145,50 +239,24 @@ async function runFullDiagnostics() {
     }
   }
 
-  const errList = $('diagErrorsList');
-  errList.innerHTML = '';
-  const errors = bgState?.errors || [];
-  if (!errors.length) {
-    const li = document.createElement('li');
-    li.className = 'diag-ok';
-    li.textContent = 'No structured errors recorded.';
-    errList.appendChild(li);
-  } else {
-    for (const err of errors.slice(0, 20)) {
-      const li = document.createElement('li');
-      li.className = 'diag-error';
-      li.textContent = `[${err.code}] (${err.component}) ${err.detail || err.cause} → ${err.solution}`;
-      errList.appendChild(li);
-    }
-  }
-
-  const actList = $('diagActivityList');
-  actList.innerHTML = '';
-  const acts = bgState?.activity || [];
-  if (!acts.length) {
-    const li = document.createElement('li');
-    li.textContent = 'No recent activity logged.';
-    actList.appendChild(li);
-  } else {
-    for (const a of acts.slice(0, 25)) {
-      const li = document.createElement('li');
-      li.textContent = `${a.timestamp?.slice(11, 19) || ''} [${a.component}] ${a.message}`;
-      actList.appendChild(li);
-    }
-  }
+  cachedErrors = bgState?.errors || [];
+  cachedActivity = bgState?.activity || [];
+  renderFilteredLedgers();
 
   latestReport = buildRedactedDiagnosticReport({
     capabilities: caps,
     ffmpegStatus: ffmpeg,
     session: bgState?.session || null,
     jobs: bgState?.jobs || [],
-    errors,
+    errors: cachedErrors,
     metadata: bgState?.session?.lastInspection || null,
     integrity: bgState?.session?.lastIntegrity || null,
     readiness: bgState?.session?.readiness || null,
     pageDiagnostics: {
       ...(bgState?.session?.pageDiagnostics || {}),
       pythonCompanion: pyStatus,
+      androidBridgeOnline: Boolean(androidProbe?.ok),
+      opfsEntryCount: opfsInfo.count,
       webCodecsSupportedCount: wcMatrix.filter((r) => r.h264 || r.hevc || r.vp9).length,
       transferredMeta: bgState?.session?.transferredMeta || null
     }
@@ -196,6 +264,24 @@ async function runFullDiagnostics() {
 
   $('diagRawJson').textContent = JSON.stringify(latestReport, null, 2);
 }
+
+$('diagFilterInput')?.addEventListener('input', renderFilteredLedgers);
+
+$('btnClearOpfs')?.addEventListener('click', async () => {
+  if (!navigator?.storage?.getDirectory) return;
+  try {
+    const root = await navigator.storage.getDirectory();
+    let removed = 0;
+    for await (const name of root.keys()) {
+      await root.removeEntry(name, { recursive: true });
+      removed += 1;
+    }
+    $('diagFullStatus').textContent = `Purged ${removed} OPFS workspace entry(s).`;
+    await runFullDiagnostics();
+  } catch (err) {
+    $('diagFullStatus').textContent = `OPFS cleanup error: ${err?.message || err}`;
+  }
+});
 
 $('btnRefreshDiag').addEventListener('click', runFullDiagnostics);
 
